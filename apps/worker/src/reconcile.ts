@@ -1,8 +1,9 @@
 import { Queue, Worker } from "bullmq";
 import { pendingAttempts } from "@lomi/db";
-import { processRun, type Provider } from "./process.js";
+import type { Provider } from "./extract.js";
+import { processRun } from "./process.js";
 
-export function startWorker(provider: Provider) {
+export function startWorker(provider?: Provider) {
   const heartbeatMs = Number(process.env.HEARTBEAT_MS ?? 10_000);
   if (!Number.isInteger(heartbeatMs) || heartbeatMs < 1) throw new Error("HEARTBEAT_MS must be a positive integer");
   const connection = { url: process.env.REDIS_URL ?? "redis://localhost:6379" };

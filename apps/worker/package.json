@@ -9,9 +9,13 @@
     "dev": "node --env-file-if-exists=../../.env --watch --import tsx src/index.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "1.14.0",
+    "@lomi/contracts": "workspace:*",
+    "@lomi/core": "workspace:*",
     "@lomi/db": "workspace:*",
     "bullmq": "^6.7.10",
     "ioredis": "^5.8.0",
+    "unpdf": "2.2.3",
     "zod": "^4.6.7"
   }
 }

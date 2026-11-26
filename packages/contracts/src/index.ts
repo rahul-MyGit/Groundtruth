@@ -24,3 +24,10 @@ export const documentList = z.object({
 });
 
 export type DocumentList = z.infer<typeof documentList>;
+
+export const documentDetail = documentList.shape.items.element.extend({
+  values: z.array(z.object({ field: z.string(), value: z.string().nullable(), quote: z.string().nullable(),
+    gap: z.object({ reason: z.string() }).nullable() })),
+  calls: z.array(z.looseObject({ runId: z.string(), attempt: z.number(), model: z.string(), outcome: z.string(),
+    requestBody: z.string(), responseBody: z.string().nullable() })),
+});

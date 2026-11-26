@@ -1,6 +1,7 @@
 import { and, eq, gt, lt, lte, or, sql } from "drizzle-orm";
 import { db } from "./documents.js";
-import { extractionRuns as runs } from "./schema.js";
+import type { Audit } from "./publish.js";
+import { extractionRuns as runs, llmCalls } from "./schema.js";
 
 export async function pendingAttempts() {
   const expired = and(eq(runs.status, "processing"), lte(runs.leaseUntil, sql`clock_timestamp()`));
@@ -51,13 +52,14 @@ export async function renewLease(runId: string, attempt: number) {
   return changed.length === 1;
 }
 
-export function failRun(runId: string, attempt: number, code: string, message: string) {
+export function failRun(runId: string, attempt: number, code: string, message: string, audit?: Audit) {
   return db.transaction(async tx => {
     await tx.select({ id: runs.id }).from(runs).where(eq(runs.id, runId)).for("update");
     const changed = await tx.update(runs).set({
       status: "failed", errorCode: code, errorMessage: message,
       leaseUntil: null, finishedAt: sql`clock_timestamp()`,
     }).where(liveClaim(runId, attempt)).returning({ id: runs.id });
+    if (changed.length && audit) await tx.insert(llmCalls).values(audit);
     return changed.length === 1;
   });
 }

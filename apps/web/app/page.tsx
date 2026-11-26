@@ -1,5 +1,6 @@
 import { documentList } from "@lomi/contracts";
 import { UploadForm } from "./upload-form";
+import Link from "next/link";
 import { connection } from "next/server";
 
 export default async function DocumentsPage() {
@@ -19,7 +20,7 @@ export default async function DocumentsPage() {
         <ul>
           {items.map(doc => (
             <li key={doc.documentId}>
-              {doc.title} · {doc.type} · v{doc.currentVersion} · {doc.status} ·
+              <Link href={`/documents/${doc.documentId}`}>{doc.title}</Link> · {doc.type} · v{doc.currentVersion} · {doc.status} ·
               {" "}{doc.progress.approved + doc.progress.corrected + doc.progress.carriedOver} reviewed
             </li>
           ))}

@@ -25,7 +25,7 @@ test("Test 7: a blocked extraction and a Redis outage do not block uploads or st
   const close = startWorker(async versionId => {
     calls.push(versionId);
     if (versionId === first.versionId) await held;
-    throw new Error("Provider unavailable");
+    return { status: 503, body: { error: "Provider unavailable" } };
   });
   try {
     await until(async () => calls.includes(first.versionId));
@@ -48,7 +48,11 @@ test("Test 7: a blocked extraction and a Redis outage do not block uploads or st
       assert.equal((await detail(second.documentId)).status, "queued");
       release();
       await until(async () => (await detail(first.documentId)).status === "failed");
-      assert.equal((await detail(first.documentId)).error.message, "Provider unavailable");
+      const failed = await detail(first.documentId);
+      assert.equal(failed.error.code, "provider_error");
+      assert.equal(failed.calls[0].runId, first.runId);
+      assert.equal(failed.calls[0].attempt, 1);
+      assert.deepEqual(JSON.parse(failed.calls[0].responseBody), { error: "Provider unavailable" });
     } finally {
       docker("unpause", redis);
     }

@@ -1,9 +1,8 @@
 import { db } from "@lomi/db";
+import { anthropic } from "./extract.js";
 import { startWorker } from "./reconcile.js";
 
-const close = startWorker(async () => {
-  throw new Error("The extraction provider is not implemented yet.");
-});
+const close = startWorker(process.env.ANTHROPIC_API_KEY?.trim() ? anthropic : undefined);
 
 async function shutdown() {
   await close();
