@@ -1,0 +1,14 @@
+{
+  "name": "@lomi/worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "lint": "eslint . --max-warnings 0",
+    "typecheck": "tsc --noEmit",
+    "dev": "node --env-file-if-exists=../../.env --watch --import tsx src/index.ts"
+  },
+  "dependencies": {
+    "ioredis": "^5.8.0"
+  }
+}

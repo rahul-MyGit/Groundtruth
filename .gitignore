@@ -1,0 +1,10 @@
+node_modules/
+dist/
+coverage/
+.next/
+next-env.d.ts
+.turbo/
+*.tsbuildinfo
+.env
+.env.*
+!.env.example

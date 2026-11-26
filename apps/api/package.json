@@ -1,0 +1,22 @@
+{
+  "name": "@lomi/api",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "lint": "eslint . --max-warnings 0",
+    "typecheck": "tsc --noEmit",
+    "dev": "tsx watch src/index.ts",
+    "test": "tsx --test src/app.test.ts"
+  },
+  "dependencies": {
+    "@lomi/contracts": "workspace:*",
+    "@lomi/db": "workspace:*",
+    "express": "^5.1.0"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/supertest": "^6.0.0",
+    "supertest": "^7.0.0"
+  }
+}
