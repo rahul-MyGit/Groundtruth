@@ -129,5 +129,5 @@ What to include:
 
 Double-check every link you submit resolves for someone who isn't you.
 
-`docker compose up` runs migrations and then seeds version 1 of each fixture PDF through the normal upload ingestion path. This creates queued runs that the worker extracts with the real LLM; no extracted data is ever inserted directly.
+`pnpm migrate` applies the schema. `pnpm seed` is optional and uses `DATABASE_URL` (default `lomi`); it ingests version 1 of each fixture PDF through the normal upload path as queued runs. No extracted data is inserted. `docker compose up` will run migrate then seed in L12.
 Automated tests run only via `apps/api/test.sh`.
