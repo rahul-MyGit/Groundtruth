@@ -77,3 +77,99 @@ test("an invented quote and omitted fields become gaps", async t => {
     await close();
   }
 });
+
+type PublishedField = {
+  field: string;
+  value: string | null;
+  quote: string | null;
+  gap: { code: string; reason: string } | null;
+};
+
+function byField(values: PublishedField[]) {
+  return Object.fromEntries(values.map(({ field, value, quote, gap }) => [field, { value, quote, gap }]));
+}
+
+test("uploaded leases publish typed fields across a line wrap and reject a case-changed quote", async t => {
+  const { upload, detail } = await workspace(t);
+  const lease = (await upload("lease", "lease-excerpt-001.pdf")).body;
+  const changed = (await upload("lease", "lease-excerpt-001.pdf")).body;
+  const candidates = {
+    tenant_name: { value: "Dana Okafor", quote: 'Dana Okafor ("Tenant")', reason: null },
+    monthly_rent: { value: "$2,350.00", quote: "monthly rent of $2,350.00", reason: null },
+    security_deposit: { value: "$3,525.00", quote: "the sum of $3,525.00", reason: null },
+    lease_start: { value: "March 1, 2025", quote: "commencing on March 1, 2025", reason: null },
+    term_months: { value: "24", quote: "The initial term of this Lease shall be twenty-four (24) months", reason: null },
+  };
+  const changedCandidates = {
+    ...candidates,
+    tenant_name: { ...candidates.tenant_name, quote: 'DANA OKAFOR ("Tenant")' },
+  };
+  const close = startWorker(async versionId => ({
+    status: 200, requestId: "fixture-call", body: { stop_reason: "end_turn", content: [{
+      type: "text", text: JSON.stringify(versionId === changed.versionId ? changedCandidates : candidates),
+    }] },
+  }));
+  try {
+    const expected = {
+      monthly_rent: { value: "2350.00", quote: candidates.monthly_rent.quote, gap: null },
+      security_deposit: { value: "3525.00", quote: candidates.security_deposit.quote, gap: null },
+      lease_start: { value: "2025-03-01", quote: candidates.lease_start.quote, gap: null },
+      term_months: { value: "24", quote: candidates.term_months.quote, gap: null },
+    };
+    await until(async () => (await detail(lease.documentId)).status === "extracted");
+    const verified = await detail(lease.documentId);
+    assert.equal(verified.values.length, 5);
+    assert.deepEqual(byField(verified.values), {
+      ...expected,
+      tenant_name: { value: "Dana Okafor", quote: candidates.tenant_name.quote, gap: null },
+    });
+
+    await until(async () => (await detail(changed.documentId)).status === "extracted");
+    const rejected = await detail(changed.documentId);
+    assert.equal(rejected.values.length, 5);
+    const { tenant_name: tenant, ...otherFields } = byField(rejected.values);
+    assert.deepEqual(otherFields, expected);
+    assert.equal(tenant.value, null);
+    assert.equal(tenant.quote, null);
+    assert.equal(tenant.gap?.code, "evidence_not_found");
+    assert.match(tenant.gap?.reason ?? "", /\S/);
+  } finally {
+    await close();
+  }
+});
+
+test("an uploaded market report publishes five fields and an explicit income gap", async t => {
+  const { upload, detail } = await workspace(t);
+  const receipt = (await upload("market_report", "market-report-excerpt-001.pdf")).body;
+  const candidates = {
+    report_quarter: { value: "Q3 2025", quote: "Reporting Period: Q3 2025", reason: null },
+    market_area: { value: "Eastport-Harborview Submarket", quote: "Market Area: Eastport-Harborview Submarket", reason: null },
+    vacancy_rate: { value: "4.2%", quote: "overall vacancy rate declined to 4.2%", reason: null },
+    average_rent_1br: { value: "$1,985", quote: "Average asking rent for a one-bedroom unit reached $1,985", reason: null },
+    year_over_year_rent_growth: { value: "3.8%", quote: "a year-over-year increase of 3.8%", reason: null },
+  };
+  const close = startWorker(async () => ({
+    status: 200, requestId: "fixture-call", body: { stop_reason: "end_turn", content: [{
+      type: "text", text: JSON.stringify(candidates),
+    }] },
+  }));
+  try {
+    await until(async () => (await detail(receipt.documentId)).status === "extracted");
+    const doc = await detail(receipt.documentId);
+    assert.equal(doc.values.length, 6);
+    const { median_household_income: income, ...verified } = byField(doc.values);
+    assert.deepEqual(verified, {
+      report_quarter: { value: "Q3 2025", quote: candidates.report_quarter.quote, gap: null },
+      market_area: { value: "Eastport-Harborview Submarket", quote: candidates.market_area.quote, gap: null },
+      vacancy_rate: { value: "4.2", quote: candidates.vacancy_rate.quote, gap: null },
+      average_rent_1br: { value: "1985.00", quote: candidates.average_rent_1br.quote, gap: null },
+      year_over_year_rent_growth: { value: "3.8", quote: candidates.year_over_year_rent_growth.quote, gap: null },
+    });
+    assert.equal(income.value, null);
+    assert.equal(income.quote, null);
+    assert.equal(income.gap?.code, "missing_from_response");
+    assert.match(income.gap?.reason ?? "", /\S/);
+  } finally {
+    await close();
+  }
+});
