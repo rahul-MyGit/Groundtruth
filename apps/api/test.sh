@@ -7,6 +7,6 @@ DATABASE_URL=$(node -e 'const url = new URL(process.argv[1]); url.pathname = pro
 export DATABASE_URL
 pnpm -w migrate
 # Tests in each file share one database, so run them one at a time.
-pnpm --filter @lomi/integration exec tsx --test --test-concurrency=1 dispatch.test.ts extraction.test.ts
+pnpm --filter @lomi/integration exec tsx --test --test-concurrency=1 dispatch.test.ts extraction.test.ts history.test.ts
 tsx --test --test-concurrency=1 src/app.test.ts
 pnpm --filter @lomi/db exec tsx --test src/init.test.ts

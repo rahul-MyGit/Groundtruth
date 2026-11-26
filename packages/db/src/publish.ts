@@ -1,4 +1,4 @@
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db } from "./documents.js";
 import { liveClaim } from "./runs.js";
 import { documents, documentVersions as versions, extractedValues, extractionRuns as runs, llmCalls, parsedText } from "./schema.js";
@@ -15,9 +15,6 @@ export async function extractionInput(versionId: string) {
 export function publish(documentId: string, versionId: string, rawText: string, fields: Field[], audit: Audit) {
   return db.transaction(async tx => {
     await tx.select({ id: documents.id }).from(documents).where(eq(documents.id, documentId)).for("update");
-    const [current] = await tx.select({ id: versions.id }).from(versions).where(eq(versions.documentId, documentId))
-      .orderBy(desc(versions.number)).limit(1);
-    if (current?.id !== versionId) return;
     const fence = and(liveClaim(audit.runId, audit.attempt), eq(runs.versionId, versionId));
     const [owner] = await tx.select({ id: runs.id }).from(runs).where(fence).for("update");
     if (!owner) return;

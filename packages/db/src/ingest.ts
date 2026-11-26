@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import type { UploadFields } from "@lomi/contracts";
 import { db, publicStatus } from "./documents.js";
 import { writeVersionPdf } from "./pdf.js";
@@ -21,10 +21,6 @@ export async function ingest(input: Upload, documentId: string = randomUUID(), m
     if (current && (mode === "seed" || current.digest.equals(sha256))) {
       const { version, versionId, runId, status } = current;
       return { documentId, version, versionId, runId, status, currentVersion: version, deduplicated: true };
-    }
-    if (current) {
-      await tx.update(runs).set({ status: "superseded", finishedAt: sql`now()`, leaseUntil: null })
-        .where(and(eq(runs.id, current.runId), inArray(runs.status, ["pending", "processing"])));
     }
     const version = (current?.version ?? 0) + 1;
     const versionId = await writeVersionPdf(tx, { documentId, number: version, filename, pdfBytes: bytes, sha256 });

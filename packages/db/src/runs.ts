@@ -37,6 +37,15 @@ export async function claimRun(runId: string, attempt: number): Promise<{ versio
   }).where(and(
     eq(runs.id, runId), eq(runs.status, "pending"),
     eq(runs.attempt, attempt - 1), lt(runs.attempt, 3),
+    sql`not exists (
+      select 1
+      from extraction_runs earlier
+      inner join document_versions older on older.id = earlier.version_id
+      inner join document_versions mine on mine.id = ${runs.versionId}
+      where older.document_id = mine.document_id
+        and older.number < mine.number
+        and earlier.status in ('pending', 'processing')
+    )`,
   )).returning({ versionId: runs.versionId });
   return claim;
 }
