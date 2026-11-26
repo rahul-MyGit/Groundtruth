@@ -131,3 +131,4 @@ Double-check every link you submit resolves for someone who isn't you.
 
 `pnpm migrate` applies the schema. `pnpm seed` is optional and uses `DATABASE_URL` (default `lomi`); it ingests version 1 of each fixture PDF through the normal upload path as queued runs. No extracted data is inserted. `docker compose up` will run migrate then seed in L12.
 Automated tests run only via `apps/api/test.sh`.
+The extraction worker defaults to `claude-sonnet-5-5`. Override with `LLM_MODEL`; `claude-haiku-5-5` is the cheaper fallback.
