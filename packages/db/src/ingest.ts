@@ -7,12 +7,22 @@ import { documents, documentVersions as versions, extractionRuns as runs } from 
 
 type Upload = UploadFields & { filename: string; bytes: Buffer };
 
-export async function ingest(input: Upload, documentId: string = randomUUID(), mode: "upload" | "seed" = "upload") {
-  const { type, title, filename, bytes } = input;
+type Revision = Pick<Upload, "filename" | "bytes">;
+type Receipt = { documentId: string; version: number; versionId: string; currentVersion: number;
+  runId: string; status: "queued" | "extracting" | "extracted" | "failed"; deduplicated: boolean };
+
+export function ingest(input: Upload, documentId?: string, mode?: "seed"): Promise<Receipt>;
+export function ingest(input: Revision, documentId: string): Promise<Receipt | null>;
+export async function ingest(input: Upload | Revision, documentId: string = randomUUID(), mode?: "seed"): Promise<Receipt | null> {
+  const { filename, bytes } = input;
   const sha256 = createHash("sha256").update(bytes).digest();
   return db.transaction(async tx => {
-    await tx.insert(documents).values({ id: documentId, type, title: title || filename }).onConflictDoNothing();
-    await tx.select({ id: documents.id }).from(documents).where(eq(documents.id, documentId)).for("update");
+    if ("type" in input) {
+      await tx.insert(documents).values({ id: documentId, type: input.type, title: input.title || filename }).onConflictDoNothing();
+    }
+    const [doc] = await tx.select({ id: documents.id }).from(documents)
+      .where(eq(documents.id, documentId)).for("update");
+    if (!doc) return null;
     const [current] = await tx.select({
       version: versions.number, versionId: versions.id, digest: versions.sha256,
       runId: runs.id, status: publicStatus,

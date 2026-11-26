@@ -9,7 +9,7 @@ export function startWorker(provider?: Provider) {
   const connection = { url: process.env.REDIS_URL ?? "redis://localhost:6379" };
   const queue = new Queue("extraction", { connection });
   const worker = new Worker("extraction", job => processRun(job.data, provider, heartbeatMs), {
-    connection, concurrency: Number(process.env.WORKER_CONCURRENCY || 2),
+    connection, concurrency: Number(process.env.WORKER_CONCURRENCY || 2), maxStalledCount: 0,
   });
   queue.on("error", () => console.error("Extraction queue connection error."));
   worker.on("error", () => console.error("Extraction worker connection error."));

@@ -1,7 +1,8 @@
-import { and, eq, gt, lt, lte, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, lt, lte, or, sql } from "drizzle-orm";
 import { db } from "./documents.js";
+import { publicStatus } from "./documents.js";
 import type { Audit } from "./publish.js";
-import { extractionRuns as runs, llmCalls } from "./schema.js";
+import { documents, documentVersions as versions, extractionRuns as runs, llmCalls } from "./schema.js";
 
 export async function pendingAttempts() {
   const expired = and(eq(runs.status, "processing"), lte(runs.leaseUntil, sql`clock_timestamp()`));
@@ -70,5 +71,27 @@ export function failRun(runId: string, attempt: number, code: string, message: s
     }).where(liveClaim(runId, attempt)).returning({ id: runs.id });
     if (changed.length && audit) await tx.insert(llmCalls).values(audit);
     return changed.length === 1;
+  });
+}
+
+export function retryRun(documentId: string, version: number) {
+  return db.transaction(async tx => {
+    const [doc] = await tx.select({ id: documents.id }).from(documents)
+      .where(eq(documents.id, documentId)).for("update");
+    if (!doc) return { kind: "not_found" } as const;
+
+    const [current] = await tx.select({
+      version: versions.number, versionId: versions.id, runId: runs.id,
+      runNo: runs.runNo, state: runs.status, status: publicStatus,
+    }).from(versions).innerJoin(runs, eq(runs.versionId, versions.id))
+      .where(eq(versions.documentId, documentId)).orderBy(desc(versions.number), desc(runs.runNo)).limit(1);
+    if (current.version !== version || current.state === "succeeded") return { kind: "conflict" } as const;
+
+    const receipt = { documentId, version, currentVersion: version, versionId: current.versionId,
+      runId: current.runId, status: current.status, deduplicated: true };
+    if (current.state !== "failed") return { kind: "existing", receipt } as const;
+    const [run] = await tx.insert(runs).values({ versionId: current.versionId, status: "pending", runNo: current.runNo + 1 })
+      .returning({ id: runs.id });
+    return { kind: "created", receipt: { ...receipt, runId: run.id, status: "queued", deduplicated: false } } as const;
   });
 }

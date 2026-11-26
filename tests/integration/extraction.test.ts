@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { anthropic } from "../../apps/worker/src/extract.js";
 import { after, test } from "node:test";
 import { db } from "@lomi/db";
 import { startWorker } from "../../apps/worker/src/reconcile.js";
@@ -249,6 +252,82 @@ test("an uploaded market report publishes five fields and an explicit income gap
     assert.equal(income.quote, null);
     assert.equal(income.gap?.code, "missing_from_response");
     assert.match(income.gap?.reason ?? "", /\S/);
+  } finally {
+    await close();
+  }
+});
+
+test("Test 12: an SDK failure persists its audit and Retry creates a new run", async t => {
+  const { api, upload, detail } = await workspace(t);
+  const errorBody = { type: "error", error: { type: "authentication_error", message: "Fixture key rejected" } };
+  let requests = 0;
+  const server = createServer((req, res) => {
+    requests++;
+    assert.equal(req.url, "/v1/messages");
+    req.resume();
+    res.writeHead(401, { "content-type": "application/json", "request-id": "fixture-401" });
+    res.end(JSON.stringify(errorBody));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  t.mock.method(console, "log", () => {});
+  const config = { ANTHROPIC_BASE_URL: `http://127.0.0.1:${address.port}`, ANTHROPIC_API_KEY: "fixture-only-invalid-key" };
+  for (const [name, value] of Object.entries(config)) {
+    const old = process.env[name];
+    process.env[name] = value;
+    t.after(() => { if (old === undefined) delete process.env[name]; else process.env[name] = old; });
+  }
+  t.after(() => server.close());
+  const { documentId, versionId, runId } = (await upload("invoice", "invoice-001.pdf")).body;
+  const stop = startWorker(anthropic);
+  try {
+    await until(async () => (await detail(documentId)).status === "failed");
+    assert.equal((await detail(documentId)).error.code, "llm_auth_error");
+    assert.equal(requests, 1);
+  } finally {
+    await stop();
+  }
+
+  const retry = () => api.post(`/documents/${documentId}/retry`).send({ version: 1 });
+  const receipt = (await retry().expect(202)).body;
+  assert.notEqual(receipt.runId, runId);
+  assert.equal(receipt.versionId, versionId);
+  assert.equal((await retry().expect(200)).body.runId, receipt.runId);
+  const recovered = startWorker(async () => ({
+    status: 200, body: { stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify(invoice) }] },
+  }));
+  try {
+    await until(async () => (await detail(documentId)).status === "extracted");
+    await retry().expect(409);
+    const { rows } = await db.$client.query(
+      "select id, attempt, status from extraction_runs where version_id = $1 order by run_no", [versionId]);
+    assert.deepEqual(rows, [
+      { id: runId, attempt: 1, status: "failed" },
+      { id: receipt.runId, attempt: 1, status: "succeeded" },
+    ]);
+    const { rows: [audit] } = await db.$client.query(
+      "select request_body, response_body, http_status, provider_request_id from llm_calls where run_id = $1", [runId]);
+    assert.deepEqual(JSON.parse(audit.response_body), errorBody);
+    assert.equal(audit.http_status, 401);
+    assert.equal(audit.provider_request_id, "fixture-401");
+    assert.equal(JSON.parse(audit.request_body).messages[0].role, "user");
+  } finally {
+    await recovered();
+  }
+});
+
+test("missing provider configuration becomes an actionable failure with no call", async t => {
+  const { upload, detail } = await workspace(t);
+  const { documentId } = (await upload("invoice", "invoice-001.pdf")).body;
+  const close = startWorker();
+  try {
+    await until(async () => (await detail(documentId)).status === "failed");
+    const doc = await detail(documentId);
+    assert.equal(doc.error.code, "llm_not_configured");
+    assert.match(doc.error.message, /ANTHROPIC_API_KEY/);
+    assert.deepEqual(doc.calls, []);
   } finally {
     await close();
   }

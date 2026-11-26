@@ -1,4 +1,4 @@
-import { parsePdf } from "./parse.js";
+import { DocumentTooLarge, parsePdf, parserBuild } from "./parse.js";
 import { buildRequest, decode, type Provider } from "./extract.js";
 import { catalogue } from "@lomi/contracts";
 import { ground } from "@lomi/core";
@@ -29,10 +29,11 @@ export async function processRun(data: unknown, provider: Provider | undefined, 
     }).catch(() => console.error("Lease renewal failed."))
       .finally(() => { heartbeat = undefined; });
   }, heartbeatMs);
-  let code = "parse_error";
+  let code = "extraction_input_error";
   let audit: Audit | undefined;
   try {
     const input = await extractionInput(claim.versionId);
+    code = "parse_error";
     const text = await parsePdf(input.bytes);
     if (!text.trim()) {
       code = "no_text_layer";
@@ -40,7 +41,7 @@ export async function processRun(data: unknown, provider: Provider | undefined, 
     }
     if (!provider) {
       code = "llm_not_configured";
-      throw new Error("Configure the worker provider key.");
+      throw new Error("Set ANTHROPIC_API_KEY for the worker, then retry.");
     }
     code = "provider_error";
     const fields = catalogue[input.type];
@@ -55,8 +56,12 @@ export async function processRun(data: unknown, provider: Provider | undefined, 
     audit.providerRequestId = reply.requestId ? redact(reply.requestId) : reply.requestId;
     audit.finishedAt = new Date();
     const body = JSON.parse(audit.responseBody);
-    audit.usage = body?.usage;
+    audit.usage = z.looseObject({ usage: z.unknown().optional() }).safeParse(body).data?.usage;
     console.log(JSON.stringify({ runId, attempt, responseBody: audit.responseBody, httpStatus: reply.status, requestId: audit.providerRequestId, usage: audit.usage }));
+    if (reply.status === 401) {
+      code = "llm_auth_error";
+      throw new Error("Provider rejected the worker key (401). Replace it and retry.");
+    }
     if (reply.status !== 200) throw new Error(`Provider request failed (status ${reply.status ?? "unknown"}).`);
     const { stop_reason: stopReason } = providerEnvelope.parse(body);
     if (stopReason === "max_tokens") {
@@ -73,7 +78,7 @@ export async function processRun(data: unknown, provider: Provider | undefined, 
       ...ground(text, type, candidates[field]) }));
     audit.outcome = "success";
     try {
-      await publish(input.documentId, claim.versionId, text, values, audit);
+      await publish(input.documentId, claim.versionId, text, values, audit, parserBuild);
     } catch (error) {
       audit.outcome = "error";
       code = "publish_error";
@@ -82,7 +87,11 @@ export async function processRun(data: unknown, provider: Provider | undefined, 
   } catch (error) {
     const cause = redact(error instanceof Error && error.message.trim() ? error.message : "Extraction failed.");
     if (audit && !audit.finishedAt) audit.finishedAt = new Date();
-    const message = code === "publish_error" ? "Publication failed." : cause;
+    if (error instanceof DocumentTooLarge) code = "document_too_large";
+    const message = code === "publish_error" ? "Publication failed." :
+      code === "parse_error" ? "The PDF could not be parsed. Check that it is readable and unlocked." :
+      code === "extraction_input_error" ? "Extraction could not load the PDF." :
+      error instanceof z.ZodError || error instanceof SyntaxError ? "Provider returned malformed extraction output." : cause;
     console.error(JSON.stringify({ runId, attempt, error: message, cause }));
     await failRun(runId, attempt, code, message, audit);
   } finally {

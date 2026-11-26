@@ -1,3 +1,4 @@
+import { RetryButton } from "../../../components/retry-button";
 import { documentDetail } from "@lomi/contracts";
 import { formatMoney } from "@lomi/core";
 import { notFound } from "next/navigation";
@@ -15,11 +16,18 @@ export default async function DetailPage({ params }: { params: Promise<{ id: str
     <main>
       <h1>{doc.title}</h1>
       <p>Version {doc.currentVersion} · {doc.status} {doc.error?.message}</p>
+      {doc.isCurrent && doc.status === "failed" && <RetryButton id={id} version={doc.version} />}
       {doc.values.map(f => <section key={f.field}>
         <h2>{f.field.replaceAll("_", " ")}</h2>
         <p>{f.type === "money" && f.value ? formatMoney(f.value) : (f.value ?? f.gap?.reason)}</p>
         {f.quote && <blockquote>{f.quote}</blockquote>}
       </section>)}
+      <details>
+        <summary>Extraction history</summary>
+        <ul>{doc.runs.map(run => <li key={run.runId}>
+          Run {run.runNo} · {run.status} · {run.attempt} claims {run.errorMessage}
+        </li>)}</ul>
+      </details>
       {doc.calls.map(call => <details key={call.runId + call.attempt}>
         <summary>Extraction call · attempt {call.attempt} · {call.outcome}</summary>
         <pre>{JSON.stringify(call, null, 2)}</pre>

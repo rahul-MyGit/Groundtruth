@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, desc, eq, lt, sql } from "drizzle-orm";
 import { db } from "./documents.js";
 import { liveClaim } from "./runs.js";
 import { documents, documentVersions as versions, extractedValues, extractionRuns as runs, llmCalls, parsedText } from "./schema.js";
@@ -12,13 +12,23 @@ export async function extractionInput(versionId: string) {
   return row;
 }
 
-export function publish(documentId: string, versionId: string, rawText: string, fields: Field[], audit: Audit) {
+export function publish(documentId: string, versionId: string, rawText: string, fields: Field[], audit: Audit, parserBuild: string) {
   return db.transaction(async tx => {
     await tx.select({ id: documents.id }).from(documents).where(eq(documents.id, documentId)).for("update");
     const fence = and(liveClaim(audit.runId, audit.attempt), eq(runs.versionId, versionId));
     const [owner] = await tx.select({ id: runs.id }).from(runs).where(fence).for("update");
     if (!owner) return;
-    await tx.insert(parsedText).values({ versionId, rawText, parserBuild: "unpdf@2.2.3", normalizerVersion: "1" });
+    const [version] = await tx.select({ number: versions.number }).from(versions)
+      .where(and(eq(versions.id, versionId), eq(versions.documentId, documentId)));
+    if (!version) throw new Error("Run version does not belong to the document.");
+    const [baseline] = await tx.select({ id: versions.id }).from(versions)
+      .innerJoin(runs, and(eq(runs.versionId, versions.id), eq(runs.status, "succeeded")))
+      .where(and(eq(versions.documentId, documentId), lt(versions.number, version.number)))
+      .orderBy(desc(versions.number)).limit(1);
+    if (baseline) {
+      await tx.update(versions).set({ baselineVersionId: baseline.id }).where(eq(versions.id, versionId));
+    }
+    await tx.insert(parsedText).values({ versionId, rawText, parserBuild, normalizerVersion: "1" });
     await tx.insert(extractedValues).values(fields.map(field => ({ ...field, runId: audit.runId, versionId,
       changeStatus: "new", changeReason: "First extraction." })));
     await tx.insert(llmCalls).values(audit);

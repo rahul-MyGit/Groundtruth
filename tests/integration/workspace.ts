@@ -21,8 +21,12 @@ export async function workspace(t: TestContext) {
   const api = request(createApp(listDocuments));
   const upload = (type: string, file: string) => api.post("/documents").field("type", type)
     .attach("file", "../../fixtures/documents/" + file).timeout(3000).expect(202);
-  const detail = async (id: string) => (await api.get("/documents/" + id).timeout(3000).expect(200)).body;
-  return { docker, redis, upload, detail };
+  const revision = (id: string, file: string) => api.post(`/documents/${id}/versions`)
+    .attach("file", "../../fixtures/documents/" + file).timeout(3000);
+  const detail = async (id: string, version?: number) => (
+    await api.get("/documents/" + id).query(version === undefined ? {} : { version }).timeout(3000).expect(200)
+  ).body;
+  return { docker, redis, api, upload, revision, detail };
 }
 
 export async function until(condition: () => Promise<boolean>) {

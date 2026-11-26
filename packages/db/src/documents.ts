@@ -36,26 +36,44 @@ export async function listDocuments() {
   return (await currentDocuments()).map(summary);
 }
 
-export async function getDocument(id: string) {
+export async function getDocument(id: string, requestedVersion?: number) {
   return db.transaction(async tx => {
     const [doc] = await currentDocuments(id, tx);
     if (!doc) return null;
-    const version = doc.currentVersion;
-    const fields = await tx.select().from(extractedValues).where(eq(extractedValues.versionId, doc.versionId));
+    const latestRun = db.select({
+      status: publicStatus.as("status"), errorCode: runs.errorCode, errorMessage: runs.errorMessage,
+    }).from(runs).where(eq(runs.versionId, versions.id)).orderBy(desc(runs.runNo)).limit(1).as("latest_run");
+    const history = await tx.select({
+      version: versions.number, versionId: versions.id, baselineId: versions.baselineVersionId,
+      status: latestRun.status, errorCode: latestRun.errorCode, errorMessage: latestRun.errorMessage,
+    }).from(versions).innerJoinLateral(latestRun, sql`true`).where(eq(versions.documentId, id))
+      .orderBy(desc(versions.number));
+    const selected = history.find(row => row.version === (requestedVersion ?? doc.currentVersion));
+    if (!selected) return null;
+    const { version, versionId, status, errorCode, errorMessage } = selected;
+    const fields = await tx.select().from(extractedValues).where(eq(extractedValues.versionId, versionId));
+    const attempts = await tx.select({
+      runId: runs.id, runNo: runs.runNo, status: publicStatus, attempt: runs.attempt,
+      errorCode: runs.errorCode, errorMessage: runs.errorMessage,
+    }).from(runs).where(eq(runs.versionId, versionId)).orderBy(runs.runNo);
     const calls = await tx.select({
       id: llmCalls.id, runId: llmCalls.runId, attempt: llmCalls.attempt, provider: llmCalls.provider,
       model: llmCalls.model, promptVersion: llmCalls.promptVersion, httpStatus: llmCalls.httpStatus,
       providerRequestId: llmCalls.providerRequestId, outcome: llmCalls.outcome,
       startedAt: llmCalls.startedAt, finishedAt: llmCalls.finishedAt, usage: llmCalls.usage,
     }).from(llmCalls).innerJoin(runs, eq(runs.id, llmCalls.runId))
-      .where(eq(runs.versionId, doc.versionId)).orderBy(runs.runNo, llmCalls.attempt);
+      .where(eq(runs.versionId, versionId)).orderBy(runs.runNo, llmCalls.attempt);
     const values = fields.map(f => ({
       id: f.id, field: f.fieldKey, type: f.fieldType, value: f.value, effectiveValue: f.value, quote: f.quote,
       gap: f.value === null ? { code: f.gapCode, reason: f.gapReason } : null,
       change: { status: f.changeStatus, reason: f.changeReason }, previous: null, review: null, reviews: [], bucket: "pending",
     }));
-    return { ...summary(doc), version, versionId: doc.versionId, isCurrent: true,
-      lastExtractedVersion: doc.status === "extracted" ? version : null, baselineVersion: null,
-      versions: [{ version, status: doc.status }], values, calls };
+    const isCurrent = version === doc.currentVersion;
+    return { ...summary({ ...doc, versionId, status, errorCode, errorMessage, pending: values.length }),
+      progress: { version, ...emptyProgress, pending: values.length }, version, versionId, isCurrent,
+      lastExtractedVersion: history.find(row => row.status === "extracted")?.version ?? null,
+      baselineVersion: history.find(row => row.versionId === selected.baselineId)?.version ?? null,
+      versions: history.map(row => ({ version: row.version, status: row.status, isCurrent: row.version === doc.currentVersion })),
+      values, calls, runs: attempts };
   }, { isolationLevel: "repeatable read", accessMode: "read only" });
 }
