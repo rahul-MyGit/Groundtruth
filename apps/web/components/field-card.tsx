@@ -4,10 +4,12 @@ import { reviewResult, type Field, type Review, type ReviewInput, type ReviewRes
 import { formatMoney } from "@lomi/core";
 import { useActionState, useState } from "react";
 import { ApiError, sendApi } from "../lib/api";
+import { useLock } from "../lib/use-lock";
+import { correctionHint, formatReviewDate, groupMoney } from "../lib/format";
 
 function displayValue(type: Field["type"], value: string | null) {
   if (value === null) return "Missing";
-  if (type === "money") return /^\d+$/.test(value) ? `$${formatMoney(value)}` : value;
+  if (type === "money") return /^\d+$/.test(value) ? `$${groupMoney(formatMoney(value))}` : value;
   if (type === "percent") return `${value}%`;
   return value;
 }
@@ -28,10 +30,20 @@ function Decision({ review, type, gap }: { review: Review; type: Field["type"]; 
   </span>;
 }
 
-export function FieldCard({ field, readOnly, onReview }: {
-  field: Field; readOnly: boolean; onReview?: (result?: ReviewResult) => Promise<void>;
+function badge(field: Field, showNew: boolean) {
+  const previous = field.previous;
+  if (field.bucket === "carriedOver") return { kind: "carried", text: `Carried over from v${previous?.version}` };
+  if (field.change.status === "changed" && previous) return { kind: "changed", text: `Changed since v${previous.version}` };
+  if (showNew && field.change.status === "new" && field.bucket === "pending") return { kind: "new", text: "New" };
+  if (field.change.status === "unchanged" && !field.review) return { kind: "muted", text: "Unchanged, never reviewed" };
+  return null;
+}
+
+export function FieldCard({ field, readOnly, onReview, showNew = false }: {
+  field: Field; readOnly: boolean; onReview?: (result?: ReviewResult) => Promise<void>; showNew?: boolean;
 }) {
   const [editing, setEditing] = useState(false);
+  const { pending: locked, release, guardSubmit } = useLock();
   const [message, save, saving] = useActionState(async (_message: string, form: FormData) => {
     const expectedRevision = field.review?.revision ?? 0;
     const decision: ReviewInput = form.get("action") === "correct"
@@ -45,22 +57,26 @@ export function FieldCard({ field, readOnly, onReview }: {
     } catch (error) {
       await onReview?.();
       return error instanceof ApiError ? error.message : "Could not confirm the review. Check the latest decision.";
+    } finally {
+      release();
     }
   }, "");
+  const busy = saving || locked;
+  const pendingLabel = editing ? "Saving…" : field.gap ? "Confirming…" : "Approving…";
 
   const previous = field.previous;
   const inherited = field.bucket === "carriedOver";
   const changed = field.change.status === "changed";
   const label = field.field.replaceAll("_", " ");
-  return <article className="field-card">
+  const mark = badge(field, showNew);
+  const hint = correctionHint(field.type);
+  const moneyValue = field.effectiveValue && /^\d+$/.test(field.effectiveValue)
+    ? groupMoney(formatMoney(field.effectiveValue))
+    : field.effectiveValue ?? "";
+  return <article className={`field-card${field.bucket === "pending" ? " is-pending" : ""}${changed && field.bucket === "pending" ? " is-changed" : ""}`}>
     <header className="field-heading">
       <h2>{label}</h2>
-      <p className={changed && field.bucket === "pending" ? "attention" : "muted"}>
-        {inherited ? `Carried over from v${previous?.version}`
-          : changed && previous ? `Changed since v${previous.version}`
-          : field.change.status === "unchanged" && !field.review ? "Unchanged, never reviewed"
-          : ""}
-      </p>
+      {mark && <p className={mark.kind === "changed" ? "badge attention" : mark.kind === "muted" ? "badge muted" : "badge"}>{mark.text}</p>}
     </header>
     <div className="field-grid">
       <div>
@@ -90,19 +106,24 @@ export function FieldCard({ field, readOnly, onReview }: {
       </div>
     </section>}
 
-    {!readOnly && <form action={save} className={editing ? "correction" : "actions"}>
+    {!readOnly && (editing || !field.review) && <form action={save} className={editing ? "correction" : "actions"} onSubmit={guardSubmit}>
       <input type="hidden" name="action" value={editing ? "correct" : "approve"} />
       {editing && <div className="correction-inputs" key={field.review?.revision ?? 0}>
-        <label>Correction for {label}<input name="value" required disabled={saving}
+        <label>Correction for {label}<input name="value" required disabled={busy}
+          placeholder={hint.placeholder}
           defaultValue={field.effectiveValue === null ? "" :
-            field.type === "money" ? formatMoney(field.effectiveValue) : field.effectiveValue} /></label>
-        <label>Note (optional)<input name="note" defaultValue={field.review?.note ?? ""} disabled={saving} /></label>
+            field.type === "money" ? moneyValue : field.effectiveValue} />
+          {hint.help && <span className="hint">{hint.help}</span>}
+        </label>
+        <label>Note (optional)<input name="note" defaultValue={field.review?.note ?? ""} disabled={busy} /></label>
       </div>}
-      <button disabled={saving}>{saving ? "Saving…" : editing ? "Save correction" : field.gap ? "Confirm missing" : "Approve"}</button>
-      <button type="button" className="secondary" disabled={saving} onClick={() => setEditing(!editing)}>
-        {editing ? "Cancel" : "Correct"}
-      </button>
+      <button disabled={busy}>{busy ? pendingLabel : editing ? "Save correction" : field.gap ? "Confirm missing" : "Approve"}</button>
+      {editing && <button type="button" className="secondary" disabled={busy} onClick={() => setEditing(false)}>Cancel</button>}
+      {!editing && <button type="button" className="secondary" disabled={busy} onClick={() => setEditing(true)}>Correct</button>}
     </form>}
+    {!readOnly && field.review && !editing && <div className="actions">
+      <button type="button" className="secondary" onClick={() => setEditing(true)}>Correct</button>
+    </div>}
     {message && <p role="alert">{message}</p>}
 
     {field.reviews.length > 0 && <details>
@@ -110,7 +131,7 @@ export function FieldCard({ field, readOnly, onReview }: {
       <ol>{field.reviews.map(review => <li key={review.id}>
         <Decision review={review} type={field.type} gap={!!field.gap} />
         {review.origin === "carried_over" && " · Carried over"}
-        {" · "}<time dateTime={review.decidedAt}>{review.decidedAt.slice(0, 10)}</time>
+        {" · "}<time dateTime={review.decidedAt} suppressHydrationWarning>{formatReviewDate(review.decidedAt)}</time>
       </li>)}</ol>
     </details>}
   </article>;

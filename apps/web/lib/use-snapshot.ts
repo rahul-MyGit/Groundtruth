@@ -13,8 +13,10 @@ export function useSnapshot<T>(
   const [stale, setStale] = useState(false);
   const request = useRef<AbortController | null>(null);
 
-  const refresh = useCallback(async () => {
-    if (request.current) return;
+  const refresh = useCallback(async (mode: "poll" | "user" = "poll") => {
+    // Background polls skip an in-flight request; a user or focus refresh cancels it and fetches again.
+    if (mode === "poll" && request.current) return;
+    request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
     try {
@@ -35,12 +37,12 @@ export function useSnapshot<T>(
     request.current?.abort();
     request.current = null;
     if (apply) setData(apply);
-    return refresh();
+    return refresh("user");
   };
 
   useEffect(() => {
     const onFocus = () => {
-      if (!document.hidden) void refresh();
+      if (!document.hidden) void refresh("user");
     };
     document.addEventListener("visibilitychange", onFocus);
     window.addEventListener("focus", onFocus);
@@ -58,7 +60,7 @@ export function useSnapshot<T>(
     let timer: ReturnType<typeof setInterval> | undefined;
     function updateTimer() {
       clearInterval(timer);
-      if (!document.hidden) timer = setInterval(() => { void refresh(); }, 2000);
+      if (!document.hidden) timer = setInterval(() => { void refresh("poll"); }, 2000);
     }
     updateTimer();
     document.addEventListener("visibilitychange", updateTimer);
@@ -68,5 +70,5 @@ export function useSnapshot<T>(
     };
   }, [pending, refresh]);
 
-  return { data, stale, refresh, update };
+  return { data, stale, refresh: () => refresh("user"), update };
 }

@@ -5,6 +5,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { documentPath, isActive, readApi } from "../lib/api";
+import { statusLabel, versionHeadline } from "../lib/format";
+import { useLock } from "../lib/use-lock";
 import { useSnapshot } from "../lib/use-snapshot";
 import { FieldCard } from "./field-card";
 import { RetryButton } from "./retry-button";
@@ -16,11 +18,11 @@ function priority(field: Field) {
   return field.change.status === "new" ? 1 : 2;
 }
 
-function Fields({ values, readOnly, onReview }: {
-  values: Field[]; readOnly: boolean; onReview?: (result?: ReviewResult) => Promise<void>;
+function Fields({ values, readOnly, onReview, showNew = false }: {
+  values: Field[]; readOnly: boolean; onReview?: (result?: ReviewResult) => Promise<void>; showNew?: boolean;
 }) {
   return <div className="fields">{[...values].sort((left, right) => priority(left) - priority(right)).map(field =>
-    <FieldCard key={field.id} field={field} readOnly={readOnly} onReview={onReview} />)}</div>;
+    <FieldCard key={field.id} field={field} readOnly={readOnly} onReview={onReview} showNew={showNew} />)}</div>;
 }
 
 function LastExtracted({ id, version }: { id: string; version: number }) {
@@ -33,11 +35,33 @@ function LastExtracted({ id, version }: { id: string; version: number }) {
     });
     return () => controller.abort();
   }, [id, version]);
-  return <section>
+  return <section className="last-extracted">
     <h2>Last extracted version · v{version} · read-only</h2>
     {older ? <Fields values={older.values} readOnly /> :
       error ? <Link href={documentPath(id, version)}>Open v{version} in history</Link> : <p>Loading previous values…</p>}
   </section>;
+}
+
+function historyNote(isCurrent: boolean, status: string) {
+  if (isCurrent) return "";
+  if (isActive(status)) return " · Read-only history · still extracting";
+  return " · Read-only history · superseded";
+}
+
+function callFields(call: Detail["calls"][number]) {
+  const known = ["runId", "attempt", "model", "outcome", "httpStatus", "providerRequestId", "promptVersion",
+    "provider", "startedAt", "finishedAt", "usage", "id"] as const;
+  const rows: [string, string][] = [];
+  for (const key of known) {
+    const value = call[key];
+    if (value === undefined || value === null || value === "") continue;
+    rows.push([key, typeof value === "string" ? value : JSON.stringify(value, null, 2)]);
+  }
+  for (const [key, value] of Object.entries(call)) {
+    if ((known as readonly string[]).includes(key) || value === undefined || value === null) continue;
+    rows.push([key, typeof value === "string" ? value : JSON.stringify(value, null, 2)]);
+  }
+  return rows;
 }
 
 export function DocumentDetail({ initial, requestedVersion }: { initial: Detail; requestedVersion?: number }) {
@@ -45,6 +69,7 @@ export function DocumentDetail({ initial, requestedVersion }: { initial: Detail;
   const router = useRouter();
   const { data: doc, stale, refresh, update } = useSnapshot(initial, documentPath(id, requestedVersion),
     documentDetail, data => isActive(data.status));
+  const { pending: refreshing, run: runRefresh } = useLock();
   const onReview = (result?: ReviewResult) => update(data => {
     if (!result || result.progress.version !== data.version) return data;
     return {
@@ -53,17 +78,19 @@ export function DocumentDetail({ initial, requestedVersion }: { initial: Detail;
     };
   });
   const { progress } = doc;
+  const showFields = doc.values.length > 0;
+  const headline = versionHeadline(doc.version, doc.status, doc.error?.message);
   return <main>
-    <Link href="/">All documents</Link>
+    <p className="crumb"><Link href="/">All documents</Link></p>
     <header className="page-heading">
       <div><h1>{doc.title}</h1><p className="muted">{doc.type.replaceAll("_", " ")}</p></div>
-      <button className="secondary" onClick={() => void refresh()}>Refresh</button>
+      <button type="button" className="secondary" disabled={refreshing} onClick={() => void runRefresh(refresh)}>{refreshing ? "Refreshing…" : "Refresh"}</button>
     </header>
-    {stale && <p role="status">Could not refresh. Showing the last loaded status.</p>}
+    {stale && <p role="status" className="banner warning">Could not refresh. Showing the last loaded status.</p>}
     <nav className="versions" aria-label="Version history">
       {doc.versions.map(item => <Link key={item.version} href={documentPath(id, item.isCurrent ? undefined : item.version)}
         aria-current={item.version === doc.version ? "page" : undefined}>
-        v{item.version} · {item.status}{item.isCurrent ? " · current" : " · read-only"}
+        v{item.version} · {statusLabel(item.status)}{item.isCurrent ? " · current" : " · read-only"}
       </Link>)}
     </nav>
 
@@ -72,9 +99,8 @@ export function DocumentDetail({ initial, requestedVersion }: { initial: Detail;
       await update();
     }} />}
 
-    <section className="version-status" aria-label="Extraction status">
-      <p role="status"><strong>v{doc.version} {doc.status}</strong>{!doc.isCurrent && " · Read-only history · superseded"}
-        {doc.error && ` · ${doc.error.message}`}</p>
+    <section className={`version-status banner status-${doc.status}`} aria-label="Extraction status">
+      <p role="status"><strong>{headline}</strong>{historyNote(doc.isCurrent, doc.status)}</p>
       {doc.status === "failed" && doc.isCurrent && <RetryButton id={id} version={doc.version} onUpdated={update} />}
       {doc.status === "extracted" && <p>
         {progress.pending} pending · {progress.approved} approved · {progress.corrected} corrected · {progress.carriedOver} carried over
@@ -84,17 +110,23 @@ export function DocumentDetail({ initial, requestedVersion }: { initial: Detail;
 
     {doc.isCurrent && doc.status !== "extracted" && doc.lastExtractedVersion !== null &&
       <LastExtracted key={doc.lastExtractedVersion} id={id} version={doc.lastExtractedVersion} />}
-    <Fields values={doc.values} readOnly={!doc.isCurrent} onReview={onReview} />
+    {showFields ? <Fields values={doc.values} readOnly={!doc.isCurrent} onReview={onReview} showNew={doc.baselineVersion !== null} /> :
+      doc.status !== "extracted" && <p className="empty">Values will appear here after extraction finishes.</p>}
 
-    <details>
+    <details className="history">
       <summary>Extraction history</summary>
-      <ul>{doc.runs.map(run => <li key={run.runId}>
-        Run {run.runNo} · {run.status} · {run.attempt} claims {run.errorMessage}
-      </li>)}</ul>
-      {doc.calls.map(call => <details key={call.runId + call.attempt}>
-        <summary>Provider call · attempt {call.attempt} · {call.outcome}</summary>
-        <pre>{JSON.stringify(call, null, 2)}</pre>
-      </details>)}
+      {doc.runs.length === 0 ? <p className="muted">No extraction runs yet.</p> : <ol className="run-list">{doc.runs.map(run => <li key={run.runId}>
+        <p><strong>Run {run.runNo}</strong> · {statusLabel(run.status)} · {run.attempt} {run.attempt === 1 ? "claim" : "claims"}
+          {run.errorCode && ` · ${run.errorCode}`}</p>
+        {run.errorMessage && <p className="error-text">{run.errorMessage}</p>}
+        {doc.calls.filter(call => call.runId === run.runId).map(call => <details key={String(call.runId) + call.attempt} className="call">
+          <summary>Provider call · attempt {call.attempt} · {call.outcome}</summary>
+          <dl>{callFields(call).map(([key, value]) => <div key={key}>
+            <dt>{key}</dt>
+            <dd><pre>{value}</pre></dd>
+          </div>)}</dl>
+        </details>)}
+      </li>)}</ol>}
     </details>
   </main>;
 }
