@@ -1,8 +1,14 @@
 import assert from "node:assert/strict";
-import { listDocuments, readVersionPdf } from "@lomi/db";
-import { test } from "node:test";
+import { db, listDocuments, readVersionPdf } from "@lomi/db";
+import { after, before, test } from "node:test";
 import request from "supertest";
 import { createApp } from "./app.js";
+
+before(async () => {
+  const database = await db.$client.query("select current_database() as name");
+  assert.match(database.rows[0].name, /^lomi_test_\d+$/);
+});
+after(() => db.$client.end());
 
 test("GET /documents reads the list and returns an empty items array", async () => {
   const listDocuments = test.mock.fn(async () => []);

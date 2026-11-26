@@ -128,3 +128,6 @@ What to include:
 3. **Explanation video — bonus, and it counts for a lot.** Not required, but a few minutes of you walking us through the app and talking through the decisions you made — what you chose, what you cut, what you'd do differently — tells us more than the code alone, and it's the best way to show the thinking behind it. Upload it to **[Loom](https://loom.com)**, **[Cap.so](https://cap.so)**, or **Google Drive**, and set sharing so **anyone with the link can view** it (on Drive: _Anyone with the link_ → _Viewer_). Open the link in an incognito window before you submit — a link only you can see is the same as no link.
 
 Double-check every link you submit resolves for someone who isn't you.
+
+`pnpm seed` is a DEV-ONLY helper that uses `DATABASE_URL` (default `lomi`) and will be removed before submission (L12).
+Automated tests run only via `apps/api/test.sh`.
