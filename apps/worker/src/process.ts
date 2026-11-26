@@ -6,9 +6,14 @@ import { claimRun, failRun, renewLease, extractionInput, publish, type Audit } f
 import { z } from "zod";
 
 const delivery = z.object({ runId: z.uuid(), attempt: z.int().min(1).max(3) });
+const providerEnvelope = z.object({ stop_reason: z.string() });
+
 function redact(text: string) {
-  const key = process.env.ANTHROPIC_API_KEY;
-  return key ? text.replaceAll(key, "[redacted]") : text;
+  for (const credential of [process.env.ANTHROPIC_API_KEY, process.env.ANTHROPIC_AUTH_TOKEN]) {
+    const secret = credential?.trim();
+    if (secret) text = text.replaceAll(secret, "[redacted]");
+  }
+  return text;
 }
 
 export async function processRun(data: unknown, provider: Provider | undefined, heartbeatMs: number) {
@@ -47,12 +52,22 @@ export async function processRun(data: unknown, provider: Provider | undefined, 
     const reply = await provider(claim.versionId, signal, request);
     audit.responseBody = redact(JSON.stringify(reply.body));
     audit.httpStatus = reply.status;
-    audit.providerRequestId = reply.requestId;
+    audit.providerRequestId = reply.requestId ? redact(reply.requestId) : reply.requestId;
     audit.finishedAt = new Date();
     const body = JSON.parse(audit.responseBody);
     audit.usage = body?.usage;
-    console.log(JSON.stringify({ runId, attempt, responseBody: audit.responseBody, httpStatus: reply.status, requestId: reply.requestId, usage: audit.usage }));
+    console.log(JSON.stringify({ runId, attempt, responseBody: audit.responseBody, httpStatus: reply.status, requestId: audit.providerRequestId, usage: audit.usage }));
     if (reply.status !== 200) throw new Error(`Provider request failed (status ${reply.status ?? "unknown"}).`);
+    const { stop_reason: stopReason } = providerEnvelope.parse(body);
+    if (stopReason === "max_tokens") {
+      code = stopReason;
+      throw new Error("Provider reached its output token limit.");
+    }
+    if (stopReason === "refusal") {
+      code = stopReason;
+      throw new Error("Provider refused to extract this document.");
+    }
+    if (stopReason !== "end_turn") throw new Error("Provider did not finish extraction.");
     const candidates = decode(body);
     const values = fields.map(({ field, type }) => ({ fieldKey: field, fieldType: type,
       ...ground(text, type, candidates[field]) }));

@@ -22,7 +22,8 @@ export type Provider = (versionId: string, signal: AbortSignal, request: ReturnT
 export const anthropic: Provider = async (_versionId, signal, request) => {
   const client = new Anthropic({ logLevel: "off" });
   try {
-    const result = await client.messages.parse(request, { signal }).withResponse();
+    // Let the worker audit the response before decoding structured output.
+    const result = await client.messages.create(request, { signal }).withResponse();
     return { body: result.data, status: result.response.status, requestId: result.request_id };
   } catch (error) {
     if (!(error instanceof Anthropic.APIError) || error.error === undefined) throw error;
@@ -34,6 +35,7 @@ export function decode(body: unknown) {
   const parsed = z.object({ parsed_output: fields.nullable().optional() }).safeParse(body);
   if (parsed.success && parsed.data.parsed_output) return parsed.data.parsed_output;
   const block = z.object({ type: z.literal("text"), text: z.string() });
-  const reply = z.object({ stop_reason: z.literal("end_turn"), content: z.tuple([block]) }).parse(body);
-  return fields.parse(JSON.parse(reply.content[0].text));
+  const reply = z.object({ content: z.array(z.looseObject({ type: z.string() })) }).parse(body);
+  const text = block.parse(reply.content.find(part => part.type === "text")).text;
+  return fields.parse(JSON.parse(text));
 }

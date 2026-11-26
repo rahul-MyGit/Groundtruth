@@ -49,6 +49,76 @@ test("an uploaded invoice publishes its verified number, dates, amount and audit
   }
 });
 
+const fixtureCredentials = {
+  ANTHROPIC_API_KEY: "fixture-only-api-key",
+  ANTHROPIC_AUTH_TOKEN: "fixture-only-auth-token",
+};
+
+const rejectedReplies = [
+  {
+    name: "malformed structured output",
+    code: "provider_error",
+    body: { stop_reason: "end_turn", content: [{
+      type: "text", text: JSON.stringify({ invoice_number: {
+        value: 123, quote: Object.values(fixtureCredentials).join(" "), reason: null,
+      } }),
+    }] },
+  },
+  {
+    name: "a token limit even with valid parsed output",
+    code: "max_tokens",
+    body: { stop_reason: "max_tokens", parsed_output: invoice,
+      content: [{ type: "text", text: JSON.stringify(invoice) }] },
+  },
+  {
+    name: "a refusal with non-JSON text",
+    code: "refusal",
+    body: { stop_reason: "refusal", content: [{ type: "text", text: "I cannot process this document." }] },
+  },
+];
+
+for (const { name, code, body } of rejectedReplies) {
+  test(`${name} fails the run and preserves the audited response`, async t => {
+    const { upload, detail } = await workspace(t);
+    const receipt = (await upload("invoice", "invoice-001.pdf")).body;
+    let expectedBody = JSON.stringify(body);
+    for (const [variable, credential] of Object.entries(fixtureCredentials)) {
+      const previous = process.env[variable];
+      process.env[variable] = credential;
+      t.after(() => {
+        if (previous === undefined) delete process.env[variable];
+        else process.env[variable] = previous;
+      });
+      expectedBody = expectedBody.replaceAll(credential, "[redacted]");
+    }
+    const logs = t.mock.method(console, "log", () => {});
+    const errors = t.mock.method(console, "error", () => {});
+    const close = startWorker(async () => ({ status: 200, requestId: "rejected-fixture", body }));
+    try {
+      await until(async () => ["extracted", "failed"].includes((await detail(receipt.documentId)).status));
+      const doc = await detail(receipt.documentId);
+      assert.equal(doc.status, "failed");
+      assert.equal(doc.error.code, code);
+      assert.match(doc.error.message, /\S/);
+      assert.deepEqual(doc.values, []);
+      const audit = await db.$client.query(
+        "select response_body, outcome from llm_calls where run_id = $1 and attempt = 1",
+        [receipt.runId],
+      );
+      assert.deepEqual(audit.rows, [{ response_body: expectedBody, outcome: "error" }]);
+      const responseLog = logs.mock.calls.map(call => JSON.parse(call.arguments[0]))
+        .find(entry => entry.requestId === "rejected-fixture");
+      assert.equal(responseLog?.responseBody, expectedBody);
+      const logged = JSON.stringify([...logs.mock.calls, ...errors.mock.calls].map(call => call.arguments));
+      for (const credential of Object.values(fixtureCredentials)) {
+        assert.ok(!logged.includes(credential));
+      }
+    } finally {
+      await close();
+    }
+  });
+}
+
 test("an invented quote and omitted fields become gaps", async t => {
   const { upload, detail } = await workspace(t);
   const receipt = (await upload("invoice", "invoice-001.pdf")).body;
