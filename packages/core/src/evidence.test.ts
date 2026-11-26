@@ -27,7 +27,7 @@ test("invoice-001's five full values still verify", () => {
     ["string", invoiceFields.vendor_name],
     ["money", invoiceFields.total_amount],
   ] as const) {
-    const stored = field.value === "$5,230.29" ? "5230.29" : field.value;
+    const stored = field.value === "$5,230.29" ? "523029" : field.value;
     const result = ground(invoice, type, field);
     assert.equal(result.gapCode, null, field.value);
     assert.equal(result.value, stored);
@@ -60,9 +60,9 @@ test("a clipped quote is not found in the source", () => {
   assert.equal(result.gapCode, "evidence_not_found");
 });
 
-test("stores money as a plain decimal and dates as ISO", () => {
+test("stores money as integer cents and dates as ISO", () => {
   const money = ground(invoice, "money", invoiceFields.total_amount);
-  assert.equal(money.value, "5230.29");
+  assert.equal(money.value, "523029");
   assert.equal(money.quote, "Total Due: $5,230.29");
   const english = ground("The term ends March 1, 2025.", "date", {
     value: "March 1, 2025", quote: "The term ends March 1, 2025.", reason: null,
@@ -103,7 +103,7 @@ test("stores a whole-dollar amount, a count and a percent", () => {
   const money = ground("Average asking rent reached $1,985 per month", "money", {
     value: "$1,985", quote: "Average asking rent reached $1,985 per month", reason: null,
   });
-  assert.equal(money.value, "1985.00");
+  assert.equal(money.value, "198500");
   const count = ground(lease, "number", {
     value: "24", quote: "twenty-four (24) months", reason: null,
   });
@@ -128,4 +128,15 @@ test("a clipped percent does not verify", () => {
   });
   assert.equal(result.value, null);
   assert.equal(result.gapCode, "value_not_in_evidence");
+});
+
+test("money matching is exact to every decimal and uses no floating point", () => {
+  const quote = "Total Due: $5,230.29";
+  for (const value of ["5230.3", "5230.290", "5230.28"]) {
+    const result = ground(invoice, "money", { value, quote, reason: null });
+    assert.equal(result.value, null, value);
+    assert.equal(result.gapCode, value === "5230.28" ? "value_not_in_evidence" : "invalid_value", value);
+  }
+  const printed = ground(invoice, "money", { value: "$5,230.29", quote, reason: null });
+  assert.equal(printed.value, "523029");
 });

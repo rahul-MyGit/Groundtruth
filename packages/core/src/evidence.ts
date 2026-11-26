@@ -41,7 +41,7 @@ function parseMoney(text: string) {
   const match = text.trim().match(/^\$?(\d{1,3}(?:,\d{3})*|\d+)(?:\.(\d{2}))?$/);
   if (!match) return undefined;
   const cents = BigInt(match[1].replaceAll(",", "")) * 100n + BigInt(match[2] ?? "00");
-  return `${cents / 100n}.${(cents % 100n).toString().padStart(2, "0")}`;
+  return cents.toString();
 }
 
 const months: Record<string, number> = {

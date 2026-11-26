@@ -29,7 +29,7 @@ test("an uploaded invoice publishes its verified number, dates, amount and audit
     assert.equal(doc.progress.pending, 5);
     assert.ok(doc.values.every((f: { value: string | null; gap: unknown }) => f.value && !f.gap));
     const stored = { ...Object.fromEntries(Object.entries(invoice).map(([field, { value, quote }]) => [field, [value, quote]])),
-      total_amount: ["5230.29", invoice.total_amount.quote] };
+      total_amount: ["523029", invoice.total_amount.quote] };
     assert.deepEqual(Object.fromEntries(doc.values.map((f: { field: string; value: string; quote: string }) => [f.field, [f.value, f.quote]])),
       stored);
     assert.equal(doc.calls[0].runId, receipt.runId);
@@ -111,8 +111,8 @@ test("uploaded leases publish typed fields across a line wrap and reject a case-
   }));
   try {
     const expected = {
-      monthly_rent: { value: "2350.00", quote: candidates.monthly_rent.quote, gap: null },
-      security_deposit: { value: "3525.00", quote: candidates.security_deposit.quote, gap: null },
+      monthly_rent: { value: "235000", quote: candidates.monthly_rent.quote, gap: null },
+      security_deposit: { value: "352500", quote: candidates.security_deposit.quote, gap: null },
       lease_start: { value: "2025-03-01", quote: candidates.lease_start.quote, gap: null },
       term_months: { value: "24", quote: candidates.term_months.quote, gap: null },
     };
@@ -162,7 +162,7 @@ test("an uploaded market report publishes five fields and an explicit income gap
       report_quarter: { value: "Q3 2025", quote: candidates.report_quarter.quote, gap: null },
       market_area: { value: "Eastport-Harborview Submarket", quote: candidates.market_area.quote, gap: null },
       vacancy_rate: { value: "4.2", quote: candidates.vacancy_rate.quote, gap: null },
-      average_rent_1br: { value: "1985.00", quote: candidates.average_rent_1br.quote, gap: null },
+      average_rent_1br: { value: "198500", quote: candidates.average_rent_1br.quote, gap: null },
       year_over_year_rent_growth: { value: "3.8", quote: candidates.year_over_year_rent_growth.quote, gap: null },
     });
     assert.equal(income.value, null);
