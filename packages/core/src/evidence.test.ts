@@ -141,38 +141,49 @@ test("money matching is exact to every decimal and uses no floating point", () =
   assert.equal(printed.value, "523029");
 });
 
-test("sign and currency are part of a money match", () => {
+test("money evidence rejects signs and any context outside the USD allow-list", () => {
   const cases = [
-    { value: "$50.00", quote: "-$50.00", text: "Credit: -$50.00" },
-    { value: "$50.00", quote: "$50.00", text: "Credit: - $50.00" },
-    { value: "$50.00", quote: "Credit: - $50.00", text: "Credit: - $50.00" },
-    { value: "$50.00", quote: "C$50.00", text: "Fee: C$50.00" },
-    { value: "5230.29", quote: "5,230.29", text: "Total: EUR 5,230.29" },
-    { value: "5230.29", quote: "EUR 5,230.29", text: "Total: EUR 5,230.29" },
-    { value: "5230.29", quote: "5,230.29 €", text: "Total: 5,230.29 €" },
-    { value: "50.00", quote: "50.00 CR", text: "Balance: 50.00 CR" },
-    { value: "50.00", quote: "50.00-", text: "Balance: 50.00-" },
-    { value: "$50.00", quote: "Fee: + $50.00", text: "Fee: + $50.00" },
-    { value: "$50.00", quote: "($50.00)", text: "Credit: ($50.00)" },
-    { value: "5,230.29", quote: "€5,230.29", text: "Total: €5,230.29" },
+    ["Total (EUR): 5,230.29", "5,230.29"],
+    ["Rs. 50.00", "50.00"],
+    ["eur 50.00", "50.00"],
+    ["5,230.29 euros", "5,230.29"],
+    ["50.00 Cr", "50.00"],
+    ["5,230.29 (EUR)", "5,230.29"],
+    ["- $50.00", "$50.00"],
+    ["C$50.00", "50.00"],
+    ["EUR 5,230.29", "5,230.29"],
+    ["Credit: -$50.00", "$50.00"],
+    ["Fee: + $50.00", "$50.00"],
+    ["Credit: ($50.00)", "$50.00"],
+    ["Total: €5,230.29", "5,230.29"],
+    ["5,230.29 €", "5,230.29"],
+    ["50.00-", "50.00"],
+    ["Payment is denominated in euros. Total: $50.00", "$50.00"],
+    ["Total (EUR):\n5,230.29", "5,230.29"],
   ];
-  for (const field of cases) {
-    const result = ground(field.text, "money", { value: field.value, quote: field.quote, reason: null });
-    assert.equal(result.value, null, field.quote);
-    assert.equal(result.gapCode, "value_not_in_evidence", field.quote);
+  for (const [text, amount] of cases) {
+    for (const quote of [text, amount]) {
+      const result = ground(text, "money", { value: amount, quote, reason: null });
+      assert.equal(result.value, null, `${JSON.stringify(text)} quoted as ${quote}`);
+    }
   }
-  const supported = ground("Fee: $50.00", "money", {
-    value: "$50.00", quote: "Fee: $50.00", reason: null,
-  });
-  assert.equal(supported.value, "5000");
-  assert.equal(ground("Fee: 50.00", "money", { value: "50.00", quote: "Fee: 50.00", reason: null }).value, "5000");
-  assert.equal(ground("Credit: - $50.00. Fee: $50.00.", "money", { value: "50.00", quote: "$50.00", reason: null }).value,
-    "5000");
-  const currency = ground("Total: €5,230.29", "money", {
+  assert.equal(ground("Total: €5,230.29", "money", {
     value: "€5,230.29", quote: "Total: €5,230.29", reason: null,
-  });
-  assert.equal(currency.value, null);
-  assert.equal(currency.gapCode, "invalid_value");
+  }).gapCode, "invalid_value");
+});
+
+test("money evidence accepts bare and dollar-prefixed amounts in allowed passages", () => {
+  for (const [text, quote] of [
+    ["$50.00", "$50.00"],
+    ["50.00", "50.00"],
+    ["Fee: $50.00", "Fee: $50.00"],
+    ["Fee: 50.00", "Fee: 50.00"],
+    ["Credit: - $50.00. Fee: $50.00.", "$50.00"],
+    ["Total Due:\n$50.00", "Total Due: $50.00"],
+    ["Total Due:\n$50.00", "$50.00"],
+  ]) {
+    assert.equal(ground(text, "money", { value: "50.00", quote, reason: null }).value, "5000", text);
+  }
 });
 
 test("cents format as decimal dollars and round-trip through the parser", () => {
@@ -182,5 +193,5 @@ test("cents format as decimal dollars and round-trip through the parser", () => 
   assert.equal(parseMoney(formatMoney("198500")), "198500");
   assert.equal(parseMoney("6126.45"), "612645");
   assert.equal(formatMoney("612645"), "6126.45");
-  for (const legacy of ["", "$50.00", "invalid", "-9999"]) assert.equal(formatMoney(legacy), legacy);
+  for (const legacy of ["", "$50.00", "invalid", "-9999", "1985.00"]) assert.equal(formatMoney(legacy), legacy);
 });

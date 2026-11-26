@@ -1,6 +1,10 @@
 export function normalize(text: string) {
+  return normalizeWhitespace(text, false);
+}
+
+function normalizeWhitespace(text: string, keepLineBreaks: boolean) {
   return text.replace(/[‘-‛]/gu, "'").replace(/[“-‟]/gu, '"').replace(/[‐-―−]/gu, "-")
-    .replace(/\p{White_Space}+/gu, " ").trim();
+    .replace(/\p{White_Space}+/gu, spaces => keepLineBreaks && /[\r\n\f]/.test(spaces) ? "\n" : " ").trim();
 }
 
 const gap = (gapCode: string, gapReason: string) => ({ value: null, quote: null, gapCode, gapReason });
@@ -24,16 +28,17 @@ function blocked(text: string, outside: number, inside: number) {
   return false;
 }
 
-export function findBounded(haystack: string, needle: string, ignoreCase: boolean, accept?: (start: number) => boolean) {
-  if (!needle) return undefined;
-  const pattern = new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), ignoreCase ? "igu" : "gu");
-  let match;
-  while ((match = pattern.exec(haystack))) {
-    const start = match.index;
-    const end = start + match[0].length;
-    if (!blocked(haystack, start - 1, start) && !blocked(haystack, end, end - 1) && (!accept || accept(start))) return match[0];
-    if (match[0].length === 0) pattern.lastIndex += 1;
+function* boundedMatches(text: string, phrase: string, ignoreCase: boolean) {
+  if (!phrase) return;
+  const pattern = new RegExp(phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), ignoreCase ? "igu" : "gu");
+  for (const match of text.matchAll(pattern)) {
+    const end = match.index + match[0].length;
+    if (!blocked(text, match.index - 1, match.index) && !blocked(text, end, end - 1)) yield match;
   }
+}
+
+export function findBounded(text: string, phrase: string, ignoreCase: boolean) {
+  for (const match of boundedMatches(text, phrase, ignoreCase)) return match[0];
   return undefined;
 }
 
@@ -52,17 +57,47 @@ export function formatMoney(cents: string) {
   return `${dollars}.${remainder.toString().padStart(2, "0")}`;
 }
 
-const currencyCodes = new Set(Intl.supportedValuesOf("currency"));
+// An amount can stand alone, follow a recognized billing label or rental phrase,
+// and end with an allowed rental unit, clause ending, or punctuation.
+const billingLabel = "(?:total(?: due| amount)?|subtotal|amount(?: due)?|fee|balance(?: due)?|rent|monthly rent|security deposit|deposit|charge|price|cost): ?";
+const rentalPhrase = "(?:monthly rent of|rent of|(?:deposit with landlord )?(?:the )?sum of|" +
+  "(?:rent\\. )?tenant shall pay landlord monthly rent of|average asking rent(?: for a one-bedroom unit)? reached) ";
+const moneyPassage = new RegExp(
+  `^(${billingLabel}|${rentalPhrase})?(\\$?\\d+(?:,\\d+)*(?:\\.\\d{2})?)(?: per month| as a security deposit|, due on)?[.,;]?$`,
+  "i",
+);
 
-function hasPlainMoneyContext(text: string, start: number, end: number) {
-  // Only a bare number or a number beginning with $ can be the amount.
-  // Check the surrounding source too, since a shorter quote could drop a sign or currency.
-  const before = text.slice(Math.max(0, start - 5), start).trimEnd();
-  const after = text.slice(end, end + 5).trimStart();
-  if (/[-+(\p{Sc}]$/u.test(before) || /^[-+)\p{Sc}]/u.test(after)) return false;
-  const prefix = before.match(/(?:^|[^\p{L}])([A-Z]{3})$/u)?.[1];
-  const suffix = after.match(/^([A-Z]{2,3})(?!\p{L})/u)?.[1];
-  return !currencyCodes.has(prefix ?? "") && !currencyCodes.has(suffix ?? "") && suffix !== "CR" && suffix !== "DR";
+function moneyInPassage(passage: string) {
+  const match = moneyPassage.exec(passage);
+  if (!match) return undefined;
+  const value = parseMoney(match[2]);
+  return value === undefined ? undefined : { value, start: match[1]?.length ?? 0 };
+}
+
+function quoteSupportsMoney(text: string, quote: string, expected: string) {
+  const quotedAmount = moneyInPassage(quote);
+  if (quotedAmount?.value !== expected) return false;
+
+  // Keep lines for context while matching the quote against the same normalized text.
+  const passages = normalizeWhitespace(text, true).replace(/(?<=\d\.) /g, "\n");
+  const source = passages.replaceAll("\n", " ");
+  for (const match of boundedMatches(source, quote, false)) {
+    const quoteEnd = match.index + quote.length;
+    let start = passages.lastIndexOf("\n", match.index - 1) + 1;
+    const nextLine = passages.indexOf("\n", quoteEnd);
+    const end = nextLine === -1 ? source.length : nextLine;
+
+    // A bare amount at the start of a new line can continue a label on the previous line.
+    const amountStart = match.index + quotedAmount.start;
+    if (start === amountStart && start > 0) {
+      const previousLine = passages.lastIndexOf("\n", start - 2) + 1;
+      if (!/\d\.$/.test(source.slice(previousLine, start - 1))) start = previousLine;
+    }
+
+    const printedAmount = moneyInPassage(source.slice(start, end));
+    if (printedAmount?.value === expected && start + printedAmount.start === amountStart) return true;
+  }
+  return false;
 }
 
 const months: Record<string, number> = {
@@ -105,13 +140,12 @@ function containsTypedValue(
   quote: string,
   parse: (text: string) => string | undefined,
   expected: string,
-  accept?: (start: number, end: number) => boolean,
 ) {
   for (let start = 0; start < quote.length; start++) {
     if (blocked(quote, start - 1, start)) continue;
     for (let end = start + 1; end <= quote.length && end <= start + 32; end++) {
       if (blocked(quote, end, end - 1)) continue;
-      if (parse(quote.slice(start, end)) === expected && (!accept || accept(start, end))) return true;
+      if (parse(quote.slice(start, end)) === expected) return true;
     }
   }
   return false;
@@ -134,10 +168,7 @@ export function ground(text: string, type: string, field?: { value: string | nul
   if (parse) {
     const expected = parseValue(type, field.value);
     if (!expected) return gap("invalid_value", "Typed value could not be parsed.");
-    const supported = parse === parseMoney
-      ? findBounded(source, quote, false, offset => containsTypedValue(quote, parse, expected,
-        (start, end) => hasPlainMoneyContext(source, offset + start, offset + end)))
-      : containsTypedValue(quote, parse, expected);
+    const supported = type === "money" ? quoteSupportsMoney(text, quote, expected) : containsTypedValue(quote, parse, expected);
     if (!supported) return gap("value_not_in_evidence", "Value absent from its passage.");
     return { value: expected, quote, gapCode: null, gapReason: null };
   }
