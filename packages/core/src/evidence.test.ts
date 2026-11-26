@@ -73,3 +73,59 @@ test("stores money as a plain decimal and dates as ISO", () => {
   });
   assert.equal(fromIso.value, "2025-03-01");
 });
+
+const lease = `2. TERM. The initial term of this Lease shall be twenty-four (24)
+months, commencing on March 1, 2025 and ending on February 28, 2027,
+unless terminated earlier in accordance with this Agreement.`;
+
+test("a wrapped quote matches and a case-changed quote does not", () => {
+  const quote = "twenty-four (24) months, commencing on March 1, 2025";
+  const result = ground(lease, "date", { value: "March 1, 2025", quote, reason: null });
+  assert.equal(result.gapCode, null);
+  assert.equal(result.value, "2025-03-01");
+  assert.equal(result.quote, quote);
+  const cased = ground(lease, "date", { value: "March 1, 2025", quote: quote.toUpperCase(), reason: null });
+  assert.equal(cased.value, null);
+  assert.equal(cased.gapCode, "evidence_not_found");
+});
+
+test("a title-cased vendor stores the document's spelling", () => {
+  const result = ground("MERIDIAN OFFICE SUPPLIES LLC", "string", {
+    value: "Meridian Office Supplies Llc",
+    quote: "MERIDIAN OFFICE SUPPLIES LLC",
+    reason: null,
+  });
+  assert.equal(result.gapCode, null);
+  assert.equal(result.value, "MERIDIAN OFFICE SUPPLIES LLC");
+});
+
+test("stores a whole-dollar amount, a count and a percent", () => {
+  const money = ground("Average asking rent reached $1,985 per month", "money", {
+    value: "$1,985", quote: "Average asking rent reached $1,985 per month", reason: null,
+  });
+  assert.equal(money.value, "1985.00");
+  const count = ground(lease, "number", {
+    value: "24", quote: "twenty-four (24) months", reason: null,
+  });
+  assert.equal(count.value, "24");
+  const parenthesized = ground(lease, "number", {
+    value: "(24)", quote: "twenty-four (24) months", reason: null,
+  });
+  assert.equal(parenthesized.value, "24");
+  const percent = ground("The overall vacancy rate declined to 4.2%, down from 4.9%.", "percent", {
+    value: "4.2%", quote: "The overall vacancy rate declined to 4.2%, down from 4.9%.", reason: null,
+  });
+  assert.equal(percent.value, "4.2");
+  const bare = ground("The overall vacancy rate declined to 4.2%, down from 4.9%.", "percent", {
+    value: "4.2", quote: "vacancy rate declined to 4.2%", reason: null,
+  });
+  assert.equal(bare.value, "4.2");
+});
+
+test("a clipped percent does not verify", () => {
+  const result = ground("The overall vacancy rate declined to 4.2%.", "percent", {
+    value: "4", quote: "vacancy rate declined to 4.2%", reason: null,
+  });
+  assert.equal(result.value, null);
+  assert.equal(result.gapCode, "value_not_in_evidence");
+});

@@ -64,11 +64,28 @@ function calendar(year: number, month: number, day: number) {
   return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
+function parseNumber(text: string) {
+  const match = text.trim().match(/^\((\d+)\)$/) ?? text.trim().match(/^(\d+)$/);
+  return match ? match[1] : undefined;
+}
+
+function parsePercent(text: string) {
+  const match = text.trim().match(/^(\d+)\.?(\d*)%?$/);
+  if (!match || (match[2] === "" && text.trim().endsWith("."))) return undefined;
+  const frac = match[2].replace(/0+$/, "");
+  return frac ? `${match[1]}.${frac}` : match[1];
+}
+
+const parsers: Record<string, (text: string) => string | undefined> = {
+  money: parseMoney, date: parseDate, number: parseNumber, percent: parsePercent,
+};
+
 function tokens(quote: string, parse: (text: string) => string | undefined) {
   const found = new Set<string>();
   for (let start = 0; start < quote.length; start++) {
-    for (let end = start + 1; end <= quote.length; end++) {
-      if (blocked(quote, start - 1, start) || blocked(quote, end, end - 1)) continue;
+    if (blocked(quote, start - 1, start)) continue;
+    for (let end = start + 1; end <= quote.length && end <= start + 32; end++) {
+      if (blocked(quote, end, end - 1)) continue;
       const value = parse(quote.slice(start, end));
       if (value) found.add(value);
     }
@@ -82,8 +99,8 @@ export function ground(text: string, type: string, field?: { value: string | nul
   const quote = normalize(field.quote ?? "");
   if (!quote) return gap("evidence_missing", "No source passage supplied.");
   if (!findBounded(normalize(text), quote, false)) return gap("evidence_not_found", "Passage absent from this version.");
-  if (type === "money" || type === "date") {
-    const parse = type === "money" ? parseMoney : parseDate;
+  const parse = parsers[type];
+  if (parse) {
     const expected = parse(normalize(field.value));
     if (!expected) return gap("invalid_value", "Typed value could not be parsed.");
     if (!tokens(quote, parse).has(expected)) return gap("value_not_in_evidence", "Value absent from its passage.");
