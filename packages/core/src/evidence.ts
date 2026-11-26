@@ -38,21 +38,39 @@ export function findBounded(text: string, phrase: string, ignoreCase: boolean) {
   return undefined;
 }
 
-const moneyToken = String.raw`\$?(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?`;
+// A money amount: digits with optional thousands commas and 0-2 decimals,
+// with an optional currency symbol or 3-letter ISO code right before or after it.
+const isoCurrencyCodes = new Set(Intl.supportedValuesOf("currency"));
+const currencyMark = String.raw`[$€£¥₹]|(?<![A-Za-z])(?:${[...isoCurrencyCodes].join("|")})(?![A-Za-z])`;
+const moneyToken = String.raw`(?:(${currencyMark}) ?)?(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?(?: ?(${currencyMark}))?`;
 
-export function parseMoney(text: string) {
-  const match = text.trim().match(new RegExp(`^${moneyToken}$`));
-  if (!match) return undefined;
-  const cents = BigInt(match[1].replaceAll(",", "")) * 100n + BigInt((match[2] ?? "").padEnd(2, "0"));
-  return cents.toString();
+const currencyForSymbol: Record<string, string> = { "$": "USD", "€": "EUR", "£": "GBP", "¥": "JPY", "₹": "INR" };
+
+function currencyCode(mark: string | undefined) {
+  if (mark === undefined) return "USD";
+  const code = currencyForSymbol[mark] ?? mark;
+  return isoCurrencyCodes.has(code) ? code : undefined;
 }
 
-export function formatMoney(cents: string) {
-  if (!/^\d+$/.test(cents)) return cents;
-  const amount = BigInt(cents);
-  const dollars = amount / 100n;
-  const remainder = amount % 100n;
-  return `${dollars}.${remainder.toString().padStart(2, "0")}`;
+// Money is stored as integer cents (x100). USD is plain cents ("523029");
+// any other currency keeps its code after the cents ("523029 JPY").
+export function parseMoney(text: string) {
+  const match = text.trim().match(new RegExp(`^(?:${moneyToken})$`));
+  if (!match) return undefined;
+  const [, before, whole, decimals, after] = match;
+  const currency = currencyCode(before ?? after);
+  if (!currency || (before && after && currencyCode(after) !== currency)) return undefined;
+  const cents = (BigInt(whole.replaceAll(",", "")) * 100n + BigInt((decimals ?? "").padEnd(2, "0"))).toString();
+  return currency === "USD" ? cents : `${cents} ${currency}`;
+}
+
+// "523029" -> "5230.29", "523029 JPY" -> "JPY 5230.29". Anything else is returned unchanged.
+export function formatMoney(value: string) {
+  const match = value.match(/^(\d+)(?: ([A-Z]{3}))?$/);
+  if (!match || (match[2] && !isoCurrencyCodes.has(match[2]))) return value;
+  const amount = BigInt(match[1]);
+  const plain = `${amount / 100n}.${(amount % 100n).toString().padStart(2, "0")}`;
+  return match[2] ? `${match[2]} ${plain}` : plain;
 }
 
 function moneyTokens(text: string) {
@@ -61,10 +79,6 @@ function moneyTokens(text: string) {
 
 function isLetter(ch: string | undefined) {
   return !!ch && /\p{L}/u.test(ch);
-}
-
-function isCurrencyMark(ch: string | undefined) {
-  return !!ch && ch !== "$" && /\p{Sc}/u.test(ch);
 }
 
 function signedAt(text: string, start: number, end: number) {
@@ -83,10 +97,15 @@ function skipSpacesRight(text: string, index: number) {
   return index;
 }
 
-// Fail if a letter or non-$ currency symbol is attached to the amount or sits next to it.
+function isCurrencyMark(ch: string | undefined) {
+  return !!ch && /\p{Sc}/u.test(ch);
+}
+
+// Fail if a letter or extra currency symbol is attached to the amount, or a sign sits next to it.
 // A label ending in ":" is allowed; a parenthetical immediately before that colon is not.
-// A following word is only rejected for a bare amount, so "$1,985 per month" still matches.
-function badNeighbour(text: string, start: number, end: number, token: string) {
+// A word next to a bare amount (no symbol or code) is rejected, so "50.00 pounds" fails closed,
+// while "$1,985 per month" still matches.
+function badNeighbour(text: string, start: number, end: number, hasCurrency: boolean) {
   const leftAttached = text[start - 1];
   const rightAttached = text[end];
   if (isLetter(leftAttached) || isCurrencyMark(leftAttached)) return true;
@@ -97,14 +116,7 @@ function badNeighbour(text: string, start: number, end: number, token: string) {
     const ch = text[left];
     if (ch === "-" || ch === "+" || ch === "(" || isCurrencyMark(ch)) return true;
     if (ch === "." && left > 0 && isLetter(text[left - 1])) return true;
-    // A word before a bare amount is a currency code (JPY 50). A word before $50 is ordinary prose.
-    if (isLetter(ch) && !token.startsWith("$")) return true;
-    if (ch === "$") {
-      const beforeDollar = text[left - 1];
-      if (isLetter(beforeDollar) || isCurrencyMark(beforeDollar)) return true;
-      const sign = skipSpacesLeft(text, left - 1);
-      if (sign >= 0 && (text[sign] === "-" || text[sign] === "+" || text[sign] === "(")) return true;
-    }
+    if (isLetter(ch) && !hasCurrency) return true;
     if (ch === ":") {
       const beforeColon = skipSpacesLeft(text, left - 1);
       if (beforeColon >= 0 && text[beforeColon] === ")") {
@@ -118,7 +130,7 @@ function badNeighbour(text: string, start: number, end: number, token: string) {
   if (right < text.length) {
     const ch = text[right];
     if (ch === "-" || ch === "+" || ch === "(" || isCurrencyMark(ch)) return true;
-    if (isLetter(ch) && !token.startsWith("$")) return true;
+    if (isLetter(ch) && !hasCurrency) return true;
   }
   return false;
 }
@@ -131,7 +143,8 @@ function quoteSupportsMoney(source: string, quote: string, expected: string) {
       const start = from + token.index;
       const end = start + token[0].length;
       if (blocked(source, start - 1, start) || blocked(source, end, end - 1)) continue;
-      if (signedAt(source, start, end) || badNeighbour(source, start, end, token[0])) continue;
+      const hasCurrency = token[1] !== undefined || token[4] !== undefined;
+      if (signedAt(source, start, end) || badNeighbour(source, start, end, hasCurrency)) continue;
       if (parseMoney(token[0]) === expected) return true;
     }
   }

@@ -44,7 +44,7 @@ for (const reviewed of [true, false]) {
       if (reviewed) {
         await review(randomUUID(), { action: "approve" }).expect(404);
         const amount: Field = v1.values.find((f: Field) => f.field === "total_amount");
-        await review(amount.id, { action: "correct", value: "€5,230.29" }).expect(400);
+        await review(amount.id, { action: "correct", value: "5,230.29 pounds" }).expect(400);
         for (const field of v1.values as Field[]) {
           const decision: ReviewInput = field.field === "vendor_name"
             ? { action: "correct", value: "Meridian Office Supplies, LLC", note: "Use the registered spelling.", expectedRevision: 0 }

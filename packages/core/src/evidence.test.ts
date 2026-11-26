@@ -141,7 +141,7 @@ test("money matching is exact to every decimal and uses no floating point", () =
   assert.equal(printed.value, "523029");
 });
 
-test("money evidence rejects signs and any context outside the USD allow-list", () => {
+test("money evidence rejects signs, currency words and unclear context", () => {
   const cases = [
     ["Total (EUR): 5,230.29", "5,230.29"],
     ["Rs. 50.00", "50.00"],
@@ -151,15 +151,11 @@ test("money evidence rejects signs and any context outside the USD allow-list", 
     ["5,230.29 (EUR)", "5,230.29"],
     ["- $50.00", "$50.00"],
     ["C$50.00", "50.00"],
-    ["EUR 5,230.29", "5,230.29"],
     ["Credit: -$50.00", "$50.00"],
     ["Fee: + $50.00", "$50.00"],
     ["Credit: ($50.00)", "$50.00"],
-    ["Total: €5,230.29", "5,230.29"],
-    ["5,230.29 €", "5,230.29"],
+    ["Credit: - €50.00", "€50.00"],
     ["50.00-", "50.00"],
-    ["JPY 5,230.29", "5,230.29"],
-    ["CHF 50.00", "50.00"],
     ["50.00 yen", "50.00"],
     ["50.00 pounds", "50.00"],
     ["Total (EUR):\n5,230.29", "5,230.29"],
@@ -170,9 +166,30 @@ test("money evidence rejects signs and any context outside the USD allow-list", 
       assert.equal(result.value, null, `${JSON.stringify(text)} quoted as ${quote}`);
     }
   }
-  assert.equal(ground("Total: €5,230.29", "money", {
-    value: "€5,230.29", quote: "Total: €5,230.29", reason: null,
-  }).gapCode, "invalid_value");
+  for (const garbage of ["50.00 pounds", "$$50", "5,23.00", "50.123", "XYZ 50.00", "$50.00 EUR", "abc"]) {
+    assert.equal(parseMoney(garbage), undefined, garbage);
+  }
+});
+
+test("money evidence accepts a currency symbol or ISO code next to the amount", () => {
+  for (const [text, value, expected] of [
+    ["Total: JPY 5,230.29", "JPY 5,230.29", "523029 JPY"],
+    ["Total: €5,230.29", "€5,230.29", "523029 EUR"],
+    ["Total: EUR 5,230.29", "EUR 5,230.29", "523029 EUR"],
+    ["Total: 5,230.29 EUR", "5,230.29 EUR", "523029 EUR"],
+    ["Total: 5,230.29 €", "5,230.29 €", "523029 EUR"],
+    ["Fee: £50.00", "£50.00", "5000 GBP"],
+    ["Fee: ₹1,200", "₹1,200", "120000 INR"],
+    ["Fee: ¥500", "¥500", "50000 JPY"],
+    ["Fee: 50.00 CHF", "50.00 CHF", "5000 CHF"],
+    ["Fee: USD 50.00", "USD 50.00", "5000"],
+    ["Fee: 50.00", "50.00", "5000"],
+  ]) {
+    assert.equal(ground(text, "money", { value, quote: text, reason: null }).value, expected, text);
+  }
+  assert.equal(ground("Total: JPY 5,230.29", "money", {
+    value: "5,230.29", quote: "Total: JPY 5,230.29", reason: null,
+  }).value, null, "a bare value means USD, so it does not match a JPY amount");
 });
 
 test("money evidence accepts bare and dollar-prefixed amounts in allowed passages", () => {
@@ -214,12 +231,14 @@ test("money amounts may have 0, 1 or 2 decimals", () => {
   }).value, "12300");
 });
 
-test("cents format as decimal dollars and round-trip through the parser", () => {
+test("cents format as decimals with their currency code and round-trip through the parser", () => {
   assert.equal(formatMoney("523029"), "5230.29");
   assert.equal(formatMoney("198500"), "1985.00");
   assert.equal(parseMoney(formatMoney("523029")), "523029");
   assert.equal(parseMoney(formatMoney("198500")), "198500");
   assert.equal(parseMoney("6126.45"), "612645");
   assert.equal(formatMoney("612645"), "6126.45");
-  for (const legacy of ["", "$50.00", "invalid", "-9999", "1985.00"]) assert.equal(formatMoney(legacy), legacy);
+  assert.equal(formatMoney("523029 JPY"), "JPY 5230.29");
+  assert.equal(parseMoney(formatMoney("523029 JPY")), "523029 JPY");
+  for (const legacy of ["", "$50.00", "invalid", "-9999", "1985.00", "5000 XYZ"]) assert.equal(formatMoney(legacy), legacy);
 });
