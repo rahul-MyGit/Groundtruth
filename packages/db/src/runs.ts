@@ -1,10 +1,25 @@
-import { and, eq, gt, lt, sql } from "drizzle-orm";
+import { and, eq, gt, lt, lte, or, sql } from "drizzle-orm";
 import { db } from "./documents.js";
 import { extractionRuns as runs } from "./schema.js";
 
-export function pendingAttempts() {
-  return db.select({ runId: runs.id, attempt: sql<number>`${runs.attempt} + 1` })
-    .from(runs).where(eq(runs.status, "pending"));
+export async function pendingAttempts() {
+  const expired = and(eq(runs.status, "processing"), lte(runs.leaseUntil, sql`clock_timestamp()`));
+  const eligible = await db.select({ id: runs.id, attempt: runs.attempt, status: runs.status })
+    .from(runs).where(or(eq(runs.status, "pending"), expired));
+  const jobs = [];
+  for (const row of eligible) {
+    if (row.status === "processing") {
+      const exhausted = row.attempt >= 3;
+      const changed = await db.update(runs).set(exhausted ? {
+        status: "failed", errorCode: "worker_interrupted", errorMessage: "Worker lost its third claim.",
+        leaseUntil: null, finishedAt: sql`clock_timestamp()`,
+      } : { status: "pending", leaseUntil: null })
+        .where(and(eq(runs.id, row.id), eq(runs.attempt, row.attempt), expired)).returning({ id: runs.id });
+      if (exhausted || !changed.length) continue;
+    }
+    jobs.push({ runId: row.id, attempt: row.attempt + 1 });
+  }
+  return jobs;
 }
 
 function nextLease() {
@@ -25,16 +40,24 @@ export async function claimRun(runId: string, attempt: number): Promise<{ versio
   return claim;
 }
 
+export function liveClaim(runId: string, attempt: number) {
+  return and(eq(runs.id, runId), eq(runs.attempt, attempt), eq(runs.status, "processing"),
+    gt(runs.leaseUntil, sql`clock_timestamp()`));
+}
+
+export async function renewLease(runId: string, attempt: number) {
+  const changed = await db.update(runs).set({ leaseUntil: nextLease() })
+    .where(liveClaim(runId, attempt)).returning({ id: runs.id });
+  return changed.length === 1;
+}
+
 export function failRun(runId: string, attempt: number, code: string, message: string) {
   return db.transaction(async tx => {
     await tx.select({ id: runs.id }).from(runs).where(eq(runs.id, runId)).for("update");
     const changed = await tx.update(runs).set({
       status: "failed", errorCode: code, errorMessage: message,
       leaseUntil: null, finishedAt: sql`clock_timestamp()`,
-    }).where(and(
-      eq(runs.id, runId), eq(runs.attempt, attempt), eq(runs.status, "processing"),
-      gt(runs.leaseUntil, sql`clock_timestamp()`),
-    )).returning({ id: runs.id });
+    }).where(liveClaim(runId, attempt)).returning({ id: runs.id });
     return changed.length === 1;
   });
 }

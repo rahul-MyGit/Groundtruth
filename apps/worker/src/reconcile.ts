@@ -3,9 +3,11 @@ import { pendingAttempts } from "@lomi/db";
 import { processRun, type Provider } from "./process.js";
 
 export function startWorker(provider: Provider) {
+  const heartbeatMs = Number(process.env.HEARTBEAT_MS ?? 10_000);
+  if (!Number.isInteger(heartbeatMs) || heartbeatMs < 1) throw new Error("HEARTBEAT_MS must be a positive integer");
   const connection = { url: process.env.REDIS_URL ?? "redis://localhost:6379" };
   const queue = new Queue("extraction", { connection });
-  const worker = new Worker("extraction", job => processRun(job.data, provider), {
+  const worker = new Worker("extraction", job => processRun(job.data, provider, heartbeatMs), {
     connection, concurrency: Number(process.env.WORKER_CONCURRENCY || 2),
   });
   queue.on("error", () => console.error("Extraction queue connection error."));

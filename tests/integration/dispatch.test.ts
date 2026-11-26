@@ -1,83 +1,81 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { test } from "node:test";
+import { workspace, until } from "./workspace.js";
+import { after, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { claimRun, db, failRun, listDocuments } from "@lomi/db";
+import { claimRun, db, failRun } from "@lomi/db";
 import { Queue } from "bullmq";
-import request from "supertest";
 import { startWorker } from "../../apps/worker/src/reconcile.js";
 
-test("Test 7: a blocked extraction and a Redis outage do not block uploads or status reads", async t => {
-  t.after(() => db.$client.end());
-  const database = await db.$client.query("select current_database() as name");
-  assert.match(database.rows[0].name, /^lomi_test_\d+$/);
-  assert.deepEqual(await listDocuments(), []);
+after(() => db.$client.end());
 
-  const docker = (...args: string[]) => execFileSync("docker", args, { encoding: "utf8" }).trim();
-  const redis = docker("run", "--pull=never", "-d", "-p", "127.0.0.1::6379", "redis:7-alpine");
+test("Test 7: a blocked extraction and a Redis outage do not block uploads or status reads", async t => {
+  const { docker, redis, upload, detail } = await workspace(t);
+  const first = (await upload("invoice", "invoice-001.pdf")).body;
+  for (const invalid of ["0", "-1", "bad"]) {
+    process.env.LEASE_SECONDS = invalid;
+    await assert.rejects(claimRun(first.runId, 99), /LEASE_SECONDS/);
+  }
+  process.env.LEASE_SECONDS = "1.5";
+  process.env.HEARTBEAT_MS = "100";
+  process.env.WORKER_CONCURRENCY = "";
+  const calls: string[] = [];
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const queue = new Queue("extraction", { connection: { url: process.env.REDIS_URL } });
+  const close = startWorker(async versionId => {
+    calls.push(versionId);
+    if (versionId === first.versionId) await held;
+    throw new Error("Provider unavailable");
+  });
   try {
-    process.env.REDIS_URL = "redis://" + docker("port", redis, "6379/tcp");
-    const { createApp } = await import("../../apps/api/src/app.js");
-    const api = request(createApp(listDocuments));
-    const upload = (type: string, file: string) => api.post("/documents").field("type", type)
-      .attach("file", "../../fixtures/documents/" + file).timeout(3000).expect(202);
-    const detail = async (id: string) => (await api.get("/documents/" + id).timeout(3000).expect(200)).body;
-    const first = (await upload("invoice", "invoice-001.pdf")).body;
-    for (const invalid of ["0", "-1", "bad"]) {
-      process.env.LEASE_SECONDS = invalid;
-      await assert.rejects(claimRun(first.runId, 99), /LEASE_SECONDS/);
-    }
-    process.env.LEASE_SECONDS = "45";
-    process.env.WORKER_CONCURRENCY = "";
-    const calls: string[] = [];
-    let release!: () => void;
-    const held = new Promise<void>(resolve => { release = resolve; });
-    const queue = new Queue("extraction", { connection: { url: process.env.REDIS_URL } });
-    const close = startWorker(async versionId => {
-      calls.push(versionId);
-      if (versionId === first.versionId) await held;
-      throw new Error("Provider unavailable");
-    });
+    await until(async () => calls.includes(first.versionId));
+    assert.equal((await detail(first.documentId)).status, "extracting");
+    const job = await queue.getJob(`run-${first.runId}-a1`);
+    assert.ok(job);
+    assert.deepEqual(job.data, { runId: first.runId, attempt: 1 });
+    assert.equal(job.opts.attempts, 1);
+    assert.equal(await claimRun(first.runId, 1), undefined);
+    await delay(1750);
+    assert.equal((await detail(first.documentId)).status, "extracting");
+    const ttl = await db.$client.query("select lease_until > now() + interval '1 second' as extended from extraction_runs where id = $1", [first.runId]);
+    assert.equal(ttl.rows[0].extended, true);
+    assert.equal(await failRun(first.runId, 2, "provider_error", "Stale attempt"), false);
+    docker("pause", redis);
+    let second: { documentId: string; versionId: string };
     try {
-      await until(async () => calls.includes(first.versionId));
+      second = (await upload("lease", "lease-excerpt-001.pdf")).body;
       assert.equal((await detail(first.documentId)).status, "extracting");
-      const job = await queue.getJob(`run-${first.runId}-a1`);
-      assert.ok(job);
-      assert.deepEqual(job.data, { runId: first.runId, attempt: 1 });
-      assert.equal(job.opts.attempts, 1);
-      assert.equal(await claimRun(first.runId, 1), undefined);
-      const ttl = await db.$client.query("select lease_until > now() + interval '30 seconds' as extended from extraction_runs where id = $1", [first.runId]);
-      assert.equal(ttl.rows[0].extended, true);
-      assert.equal(await failRun(first.runId, 2, "provider_error", "Stale attempt"), false);
-      docker("pause", redis);
-      let second: { documentId: string; versionId: string };
-      try {
-        second = (await upload("lease", "lease-excerpt-001.pdf")).body;
-        assert.equal((await detail(first.documentId)).status, "extracting");
-        assert.equal((await detail(second.documentId)).status, "queued");
-        release();
-        await until(async () => (await detail(first.documentId)).status === "failed");
-        assert.equal((await detail(first.documentId)).error.message, "Provider unavailable");
-      } finally {
-        docker("unpause", redis);
-      }
-      await until(async () => (await detail(second.documentId)).status === "failed");
-      assert.deepEqual(calls, [first.versionId, second.versionId]);
-    } finally {
+      assert.equal((await detail(second.documentId)).status, "queued");
       release();
-      await close();
-      await queue.close();
+      await until(async () => (await detail(first.documentId)).status === "failed");
+      assert.equal((await detail(first.documentId)).error.message, "Provider unavailable");
+    } finally {
+      docker("unpause", redis);
     }
-    await db.$client.query("truncate documents cascade");
+    await until(async () => (await detail(second.documentId)).status === "failed");
+    assert.deepEqual(calls, [first.versionId, second.versionId]);
   } finally {
-    docker("rm", "-fv", redis);
+    release();
+    await close();
+    await queue.close();
   }
 });
 
-async function until(condition: () => Promise<boolean>) {
-  const deadline = Date.now() + 15_000;
-  while (!await condition()) {
-    assert.ok(Date.now() < deadline, "Timed out waiting for the worker");
-    await delay(50);
+test("expired claims are redispatched and the third loss becomes a visible failure", async t => {
+  const { upload, detail } = await workspace(t);
+  const receipt = (await upload("invoice", "invoice-001.pdf")).body;
+  process.env.LEASE_SECONDS = "0.2";
+  process.env.HEARTBEAT_MS = "500";
+  let claims = 0;
+  const close = startWorker(async (_versionId, signal) => {
+    claims++;
+    await delay(2000, undefined, { signal });
+    throw new Error("Late provider error");
+  });
+  try {
+    await until(async () => (await detail(receipt.documentId)).error?.code === "worker_interrupted");
+    assert.equal(claims, 3);
+  } finally {
+    await close();
   }
-}
+});
