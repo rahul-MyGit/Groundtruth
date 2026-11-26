@@ -7,7 +7,9 @@ const server = createApp(listDocuments).listen(3001, host, () => {
 });
 
 function shutdown() {
-  server.close(() => { void db.$client.end(); });
+  server.close(() => {
+    void db.$client.end();
+  });
 }
 process.once("SIGTERM", shutdown);
 process.once("SIGINT", shutdown);

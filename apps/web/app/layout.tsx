@@ -9,7 +9,9 @@ export default function RootLayout({ children }: { children: ReactNode }) {
     <html lang="en">
       <body>
         <header className="app-bar">
-          <Link href="/" className="app-brand">Lomi</Link>
+          <Link href="/" className="app-brand">
+            Lomi
+          </Link>
           <span className="muted">PDF review</span>
         </header>
         {children}

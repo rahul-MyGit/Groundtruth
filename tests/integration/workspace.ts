@@ -19,19 +19,32 @@ export async function workspace(t: TestContext) {
   process.env.REDIS_URL = "redis://" + docker("port", redis, "6379/tcp");
   const { createApp } = await import("../../apps/api/src/app.js");
   const api = request(createApp(listDocuments));
-  const upload = (type: string, file: string) => api.post("/documents").field("type", type)
-    .attach("file", "../../fixtures/documents/" + file).timeout(3000).expect(202);
-  const revision = (id: string, file: string) => api.post(`/documents/${id}/versions`)
-    .attach("file", "../../fixtures/documents/" + file).timeout(3000);
-  const detail = async (id: string, version?: number) => (
-    await api.get("/documents/" + id).query(version === undefined ? {} : { version }).timeout(3000).expect(200)
-  ).body;
+  const upload = (type: string, file: string) =>
+    api
+      .post("/documents")
+      .field("type", type)
+      .attach("file", "../../fixtures/documents/" + file)
+      .timeout(3000)
+      .expect(202);
+  const revision = (id: string, file: string) =>
+    api
+      .post(`/documents/${id}/versions`)
+      .attach("file", "../../fixtures/documents/" + file)
+      .timeout(3000);
+  const detail = async (id: string, version?: number) =>
+    (
+      await api
+        .get("/documents/" + id)
+        .query(version === undefined ? {} : { version })
+        .timeout(3000)
+        .expect(200)
+    ).body;
   return { docker, redis, api, upload, revision, detail };
 }
 
 export async function until(condition: () => Promise<boolean>) {
   const deadline = Date.now() + 22_000;
-  while (!await condition()) {
+  while (!(await condition())) {
     assert.ok(Date.now() < deadline, "Timed out waiting for the worker");
     await delay(50);
   }

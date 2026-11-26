@@ -1,15 +1,36 @@
-import { findBounded, normalize } from "./evidence.js";
+import { findBounded, normalize } from "./text.js";
 
-type Observation = { value: string | null; currency?: string | null; quote: string | null };
+// Decides whether a re-extracted field is "unchanged" from the previous version, in which case
+// its review carries over. Unchanged means the same value and currency, and the previous quote
+// still appears in the new version's text (wherever it moved to).
 
-export function compareField(previous: Observation | undefined, current: Observation, normalizedText: string) {
+interface Observation {
+  value: string | null;
+  currency?: string | null;
+  quote: string | null;
+}
+
+export function compareField(
+  previous: Observation | undefined,
+  current: Observation,
+  normalizedText: string,
+) {
   if (!previous) return { status: "new", reason: "no_baseline" } as const;
-  if (previous.value === null && current.value === null) return { status: "changed", reason: "gap_on_either_side" } as const;
-  if (previous.value === null) return { status: "changed", reason: "now_found" } as const;
-  if (current.value === null) return { status: "changed", reason: "now_missing" } as const;
-  if (normalize(previous.value) !== normalize(current.value) || (previous.currency ?? null) !== (current.currency ?? null)) return { status: "changed", reason: "value_changed" } as const;
-  if (!previous.quote || !findBounded(normalizedText, normalize(previous.quote), false)) {
-    return { status: "changed", reason: "evidence_changed" } as const;
-  }
+  if (previous.value === null && current.value === null) return changed("gap_on_either_side");
+  if (previous.value === null) return changed("now_found");
+  if (current.value === null) return changed("now_missing");
+
+  const isSameValue = normalize(previous.value) === normalize(current.value);
+  const isSameCurrency = (previous.currency ?? null) === (current.currency ?? null);
+  if (!isSameValue || !isSameCurrency) return changed("value_changed");
+
+  const isQuoteStillPresent =
+    !!previous.quote && !!findBounded(normalizedText, normalize(previous.quote), false);
+  if (!isQuoteStillPresent) return changed("evidence_changed");
+
   return { status: "unchanged", reason: "evidence_and_value_unchanged" } as const;
+}
+
+function changed<Reason extends string>(reason: Reason) {
+  return { status: "changed", reason } as const;
 }

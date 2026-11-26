@@ -13,25 +13,28 @@ export function useSnapshot<T>(
   const [stale, setStale] = useState(false);
   const request = useRef<AbortController | null>(null);
 
-  const refresh = useCallback(async (mode: "poll" | "user" = "poll") => {
-    // Background polls skip an in-flight request; a user or focus refresh cancels it and fetches again.
-    if (mode === "poll" && request.current) return;
-    request.current?.abort();
-    const controller = new AbortController();
-    request.current = controller;
-    try {
-      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]);
-      const updated = await readApi(`/api${path}`, schema, signal);
-      if (!controller.signal.aborted) {
-        setData(updated);
-        setStale(false);
+  const refresh = useCallback(
+    async (mode: "poll" | "user" = "poll") => {
+      // Background polls skip an in-flight request; a user or focus refresh cancels it and fetches again.
+      if (mode === "poll" && request.current) return;
+      request.current?.abort();
+      const controller = new AbortController();
+      request.current = controller;
+      try {
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]);
+        const updated = await readApi(`/api${path}`, schema, signal);
+        if (!controller.signal.aborted) {
+          setData(updated);
+          setStale(false);
+        }
+      } catch {
+        if (!controller.signal.aborted) setStale(true);
+      } finally {
+        if (request.current === controller) request.current = null;
       }
-    } catch {
-      if (!controller.signal.aborted) setStale(true);
-    } finally {
-      if (request.current === controller) request.current = null;
-    }
-  }, [path, schema]);
+    },
+    [path, schema],
+  );
 
   const update = (apply?: (data: T) => T) => {
     request.current?.abort();
@@ -60,7 +63,10 @@ export function useSnapshot<T>(
     let timer: ReturnType<typeof setInterval> | undefined;
     function updateTimer() {
       clearInterval(timer);
-      if (!document.hidden) timer = setInterval(() => { void refresh("poll"); }, 2000);
+      if (!document.hidden)
+        timer = setInterval(() => {
+          void refresh("poll");
+        }, 2000);
     }
     updateTimer();
     document.addEventListener("visibilitychange", updateTimer);

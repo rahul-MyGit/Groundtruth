@@ -5,7 +5,9 @@ export default function NotFound() {
     <main>
       <h1>Not found</h1>
       <p>That document or version does not exist.</p>
-      <p><Link href="/">Back to documents</Link></p>
+      <p>
+        <Link href="/">Back to documents</Link>
+      </p>
     </main>
   );
 }

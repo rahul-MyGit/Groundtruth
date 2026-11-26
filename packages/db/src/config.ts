@@ -1,1 +1,2 @@
-export const databaseUrl = process.env.DATABASE_URL ?? "postgres://postgres:postgres@localhost:5432/lomi";
+export const databaseUrl =
+  process.env.DATABASE_URL ?? "postgres://postgres:postgres@localhost:5432/lomi";

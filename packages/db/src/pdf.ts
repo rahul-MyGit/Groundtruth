@@ -1,15 +1,16 @@
 import { eq } from "drizzle-orm";
-import { db } from "./documents.js";
-import { documentVersions } from "./schema.js";
+import { db, type Transaction } from "./client.js";
+import { documentVersions as versions } from "./schema.js";
 
-type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
-
-export async function writeVersionPdf(tx: Transaction, version: typeof documentVersions.$inferInsert) {
-  const [row] = await tx.insert(documentVersions).values(version).returning({ id: documentVersions.id });
+export async function writeVersionPdf(tx: Transaction, version: typeof versions.$inferInsert) {
+  const [row] = await tx.insert(versions).values(version).returning({ id: versions.id });
   return row.id;
 }
 
 export async function readVersionPdf(versionId: string) {
-  const [row] = await db.select({ bytes: documentVersions.pdfBytes }).from(documentVersions).where(eq(documentVersions.id, versionId));
+  const [row] = await db
+    .select({ bytes: versions.pdfBytes })
+    .from(versions)
+    .where(eq(versions.id, versionId));
   return row?.bytes;
 }

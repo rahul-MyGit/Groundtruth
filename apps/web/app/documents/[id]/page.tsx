@@ -4,7 +4,10 @@ import { connection } from "next/server";
 import { DocumentDetail } from "../../../components/document-detail";
 import { ApiError, documentPath, readApi } from "../../../lib/api";
 
-export default async function DetailPage({ params, searchParams }: {
+export default async function DetailPage({
+  params,
+  searchParams,
+}: {
   params: Promise<{ id: string }>;
   searchParams: Promise<{ version?: string | string[] }>;
 }) {

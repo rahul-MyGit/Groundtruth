@@ -8,7 +8,12 @@ reviewsRouter.post("/:id/review", async (req, res) => {
   const id = valueId.safeParse(req.params.id);
   const body = reviewInput.safeParse(req.body);
   if (!id.success || !body.success) {
-    res.status(400).json({ error: { code: "invalid_review", message: "Provide a valid review action and correction value if needed." } });
+    res.status(400).json({
+      error: {
+        code: "invalid_review",
+        message: "Provide a valid review action and correction value if needed.",
+      },
+    });
     return;
   }
 
@@ -21,10 +26,20 @@ reviewsRouter.post("/:id/review", async (req, res) => {
       res.status(400).json({ error: { code: "read_only", message: "This version is read-only." } });
       break;
     case "conflict":
-      res.status(409).json({ error: { code: "stale_review", message: "This field was reviewed again. Check the latest decision." } });
+      res.status(409).json({
+        error: {
+          code: "stale_review",
+          message: "This field was reviewed again. Check the latest decision.",
+        },
+      });
       break;
     case "invalid_value":
-      res.status(400).json({ error: { code: "invalid_value", message: "Enter a correction in the format this field expects." } });
+      res.status(400).json({
+        error: {
+          code: "invalid_value",
+          message: "Enter a correction in the format this field expects.",
+        },
+      });
       break;
     case "saved":
       res.json({ field: result.field, progress: result.progress });

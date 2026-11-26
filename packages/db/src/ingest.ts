@@ -1,40 +1,105 @@
 import { createHash, randomUUID } from "node:crypto";
-import { desc, eq } from "drizzle-orm";
-import type { UploadFields } from "@lomi/contracts";
-import { db, publicStatus } from "./documents.js";
+import { eq } from "drizzle-orm";
+import type { UploadFields, UploadReceipt } from "@lomi/contracts";
+import { db, type Transaction } from "./client.js";
+import { readCurrentVersion } from "./current-version.js";
 import { writeVersionPdf } from "./pdf.js";
-import { documents, documentVersions as versions, extractionRuns as runs } from "./schema.js";
+import { documents, extractionRuns as runs } from "./schema.js";
 
-type Upload = UploadFields & { filename: string; bytes: Buffer };
+// Every upload saves the PDF and queues its extraction in one transaction, so the API can reply
+// before any extraction work starts.
 
-type Revision = Pick<Upload, "filename" | "bytes">;
-type Receipt = { documentId: string; version: number; versionId: string; currentVersion: number;
-  runId: string; status: "queued" | "extracting" | "extracted" | "failed"; deduplicated: boolean };
+interface PdfFile {
+  filename: string;
+  bytes: Buffer;
+}
+type Upload = UploadFields & PdfFile;
 
-export function ingest(input: Upload, documentId?: string, mode?: "seed"): Promise<Receipt>;
-export function ingest(input: Revision, documentId: string): Promise<Receipt | null>;
-export async function ingest(input: Upload | Revision, documentId: string = randomUUID(), mode?: "seed"): Promise<Receipt | null> {
-  const { filename, bytes } = input;
-  const sha256 = createHash("sha256").update(bytes).digest();
+// When to answer with the existing current version instead of creating a new one.
+type ReusePolicy = "same_pdf" | "any_version";
+
+// Creates the document if needed. Re-uploading the current version's PDF reuses that version.
+export function uploadDocument(upload: Upload, documentId: string = randomUUID()) {
   return db.transaction(async tx => {
-    if ("type" in input) {
-      await tx.insert(documents).values({ id: documentId, type: input.type, title: input.title || filename }).onConflictDoNothing();
-    }
-    const [doc] = await tx.select({ id: documents.id }).from(documents)
-      .where(eq(documents.id, documentId)).for("update");
-    if (!doc) return null;
-    const [current] = await tx.select({
-      version: versions.number, versionId: versions.id, digest: versions.sha256,
-      runId: runs.id, status: publicStatus,
-    }).from(versions).innerJoin(runs, eq(runs.versionId, versions.id))
-      .where(eq(versions.documentId, documentId)).orderBy(desc(versions.number), desc(runs.runNo)).limit(1);
-    if (current && (mode === "seed" || current.digest.equals(sha256))) {
-      const { version, versionId, runId, status } = current;
-      return { documentId, version, versionId, runId, status, currentVersion: version, deduplicated: true };
-    }
-    const version = (current?.version ?? 0) + 1;
-    const versionId = await writeVersionPdf(tx, { documentId, number: version, filename, pdfBytes: bytes, sha256 });
-    const [run] = await tx.insert(runs).values({ versionId, status: "pending", runNo: 1 }).returning({ id: runs.id });
-    return { documentId, version, versionId, currentVersion: version, runId: run.id, status: "queued", deduplicated: false };
+    await insertDocumentIfMissing(tx, documentId, upload);
+    await lockDocument(tx, documentId);
+    return storePdf(tx, documentId, upload, "same_pdf");
   });
+}
+
+// Adds a new version to an existing document, or returns null if the document doesn't exist.
+export function uploadRevision(documentId: string, file: PdfFile) {
+  return db.transaction(async tx => {
+    if (!(await lockDocument(tx, documentId))) return null;
+    return storePdf(tx, documentId, file, "same_pdf");
+  });
+}
+
+// Seeds version 1. Safe to re-run: a document that already has a version is left as it is.
+export function seedDocument(upload: Upload, documentId: string) {
+  return db.transaction(async tx => {
+    await insertDocumentIfMissing(tx, documentId, upload);
+    await lockDocument(tx, documentId);
+    return storePdf(tx, documentId, upload, "any_version");
+  });
+}
+
+async function insertDocumentIfMissing(tx: Transaction, documentId: string, upload: Upload) {
+  await tx
+    .insert(documents)
+    .values({ id: documentId, type: upload.type, title: upload.title || upload.filename })
+    .onConflictDoNothing();
+}
+
+async function lockDocument(tx: Transaction, documentId: string) {
+  const [document] = await tx
+    .select({ id: documents.id })
+    .from(documents)
+    .where(eq(documents.id, documentId))
+    .for("update");
+  return document !== undefined;
+}
+
+async function storePdf(
+  tx: Transaction,
+  documentId: string,
+  file: PdfFile,
+  reuse: ReusePolicy,
+): Promise<UploadReceipt> {
+  const sha256 = createHash("sha256").update(file.bytes).digest();
+  const current = await readCurrentVersion(tx, documentId);
+  const canReuse = current && (reuse === "any_version" || current.sha256.equals(sha256));
+  if (canReuse) {
+    return {
+      documentId,
+      version: current.version,
+      versionId: current.versionId,
+      currentVersion: current.version,
+      runId: current.runId,
+      status: current.status,
+      deduplicated: true,
+    };
+  }
+
+  const version = (current?.version ?? 0) + 1;
+  const versionId = await writeVersionPdf(tx, {
+    documentId,
+    number: version,
+    filename: file.filename,
+    pdfBytes: file.bytes,
+    sha256,
+  });
+  const [run] = await tx
+    .insert(runs)
+    .values({ versionId, status: "pending", runNo: 1 })
+    .returning({ id: runs.id });
+  return {
+    documentId,
+    version,
+    versionId,
+    currentVersion: version,
+    runId: run.id,
+    status: "queued",
+    deduplicated: false,
+  };
 }

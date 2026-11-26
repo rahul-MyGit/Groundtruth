@@ -11,10 +11,15 @@ const v2 = "invoice-001.v2.pdf";
 const quote = "Invoice Number: INV-2025-0847";
 const reply = {
   status: 200,
-  body: { stop_reason: "end_turn", content: [{
-    type: "text",
-    text: JSON.stringify({ invoice_number: { value: "INV-2025-0847", quote, reason: null } }),
-  }] },
+  body: {
+    stop_reason: "end_turn",
+    content: [
+      {
+        type: "text",
+        text: JSON.stringify({ invoice_number: { value: "INV-2025-0847", quote, reason: null } }),
+      },
+    ],
+  },
 };
 
 for (const predecessor of ["success", "failure", "failure after success"]) {
@@ -24,15 +29,20 @@ for (const predecessor of ["success", "failure", "failure after success"]) {
     const id = first.documentId;
     let older = first;
     let release!: () => void;
-    const held = new Promise<void>(resolve => { release = resolve; });
+    const held = new Promise<void>(resolve => {
+      release = resolve;
+    });
     const seen: string[] = [];
     const close = startWorker(async versionId => {
       seen.push(versionId);
-      const isHeld = older.versionId === versionId &&
+      const isHeld =
+        older.versionId === versionId &&
         (predecessor !== "failure after success" || older.version === 2);
       if (!isHeld) return reply;
       await held;
-      return predecessor === "success" ? reply : { status: 422, body: { error: "Fixture rejected" } };
+      return predecessor === "success"
+        ? reply
+        : { status: 422, body: { error: "Fixture rejected" } };
     });
     try {
       const hasEarlierSuccess = predecessor === "failure after success";
@@ -61,7 +71,11 @@ for (const predecessor of ["success", "failure", "failure after success"]) {
       assert.equal(historical.status, predecessor === "success" ? "extracted" : "failed");
       assert.equal((await detail(id)).baselineVersion, predecessor === "failure" ? null : 1);
       if (predecessor === "success") {
-        assert.equal(historical.values.find((field: {field: string}) => field.field === "invoice_number").quote, quote);
+        assert.equal(
+          historical.values.find((field: { field: string }) => field.field === "invoice_number")
+            .quote,
+          quote,
+        );
         const rollback = (await revision(id, v1).expect(202)).body;
         assert.equal(rollback.version, 3);
         assert.equal((await detail(id)).lastExtractedVersion, 2);
@@ -78,8 +92,11 @@ for (const predecessor of ["success", "failure", "failure after success"]) {
 test("revision uploads inherit type and require an existing document", async t => {
   const { api, upload, revision } = await workspace(t);
   const first = (await upload("invoice", v1)).body;
-  await api.post(`/documents/${first.documentId}/versions`).field("type", "lease")
-    .attach("file", "../../fixtures/documents/" + v2).expect(400);
+  await api
+    .post(`/documents/${first.documentId}/versions`)
+    .field("type", "lease")
+    .attach("file", "../../fixtures/documents/" + v2)
+    .expect(400);
   await revision("missing", v2).expect(404);
   await api.get(`/documents/${first.documentId}?version=2`).expect(404);
 });

@@ -24,7 +24,9 @@ export function createApp(listDocuments: () => Promise<DocumentList["items"]>): 
       res.status(400).json({ error: { code: "invalid_json", message: "Invalid JSON request." } });
       return;
     }
-    res.status(500).json({ error: { code: "internal_error", message: "Document request failed." } });
+    res
+      .status(500)
+      .json({ error: { code: "internal_error", message: "Document request failed." } });
   };
   app.use(handleError);
   return app;

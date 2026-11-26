@@ -42,16 +42,34 @@ createServer(async (req, res) => {
   const request = JSON.parse(Buffer.concat(buffers));
   if (rejectNext) {
     rejectNext = false;
-    return json(res, { type: "error", error: { type: "authentication_error", message: "Fixture rejected" } }, 401, headers);
+    return json(
+      res,
+      { type: "error", error: { type: "authentication_error", message: "Fixture rejected" } },
+      401,
+      headers,
+    );
   }
-  const pages = JSON.parse(request.messages[0].content).map(page => page.text).join("\n");
+  const pages = JSON.parse(request.messages[0].content)
+    .map(page => page.text)
+    .join("\n");
   const candidates = pages.includes("INVOICE") ? { ...invoice } : {};
   if (pages.includes("INVOICE (REVISED)")) {
     candidates.due_date = ["2025-11-13", "Due Date: 2025-11-13"];
     candidates.total_amount = ["$6,126.45", "Total Due: $6,126.45"];
   }
-  const fields = Object.fromEntries(Object.entries(candidates).map(([key, [value, quote]]) => [key, { value, quote, reason: null }]));
-  const respond = () => json(res, { stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify(fields) }] }, 200, headers);
+  const fields = Object.fromEntries(
+    Object.entries(candidates).map(([key, [value, quote]]) => [
+      key,
+      { value, quote, reason: null },
+    ]),
+  );
+  const respond = () =>
+    json(
+      res,
+      { stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify(fields) }] },
+      200,
+      headers,
+    );
   if (holdNext) {
     holdNext = false;
     held.set(headers["request-id"], respond);

@@ -22,7 +22,9 @@ test("Test 7: a blocked extraction and a Redis outage do not block uploads or st
   process.env.WORKER_CONCURRENCY = "";
   const calls: string[] = [];
   let release!: () => void;
-  const held = new Promise<void>(resolve => { release = resolve; });
+  const held = new Promise<void>(resolve => {
+    release = resolve;
+  });
   const queue = new Queue("extraction", { connection: { url: process.env.REDIS_URL } });
   const close = startWorker(async versionId => {
     calls.push(versionId);
@@ -39,7 +41,10 @@ test("Test 7: a blocked extraction and a Redis outage do not block uploads or st
     assert.equal(await claimRun(first.runId, 1), undefined);
     await delay(1750);
     assert.equal((await detail(first.documentId)).status, "extracting");
-    const ttl = await db.$client.query("select lease_until > now() + interval '1 second' as extended from extraction_runs where id = $1", [first.runId]);
+    const ttl = await db.$client.query(
+      "select lease_until > now() + interval '1 second' as extended from extraction_runs where id = $1",
+      [first.runId],
+    );
     assert.equal(ttl.rows[0].extended, true);
     assert.equal(await failRun(first.runId, 2, "provider_error", "Stale attempt"), false);
     docker("pause", redis);
@@ -85,7 +90,9 @@ test("Test 8: a stale writer cannot publish or fail a recovered run", async t =>
   let claims = 0;
   let staleReplyReturned = false;
   let release!: () => void;
-  const held = new Promise<void>(resolve => { release = resolve; });
+  const held = new Promise<void>(resolve => {
+    release = resolve;
+  });
   const close = startWorker(async () => {
     const attempt = ++claims;
     if (attempt === 1) {
@@ -93,11 +100,23 @@ test("Test 8: a stale writer cannot publish or fail a recovered run", async t =>
       await held;
       staleReplyReturned = true;
     }
-    return { status: 200, body: { stop_reason: "end_turn", content: [{
-      type: "text", text: JSON.stringify({
-        invoice_number: attempt === 1 ? { value: null, quote: null, reason: "Invoice number missing" } : invoiceNumber,
-      }),
-    }] } };
+    return {
+      status: 200,
+      body: {
+        stop_reason: "end_turn",
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({
+              invoice_number:
+                attempt === 1
+                  ? { value: null, quote: null, reason: "Invoice number missing" }
+                  : invoiceNumber,
+            }),
+          },
+        ],
+      },
+    };
   });
 
   let published;
@@ -110,7 +129,9 @@ test("Test 8: a stale writer cannot publish or fail a recovered run", async t =>
     assert.equal(claims, 2);
     assert.equal(published.calls.length, 1);
     assert.equal(published.calls[0].attempt, 2);
-    const number = published.values.find((field: { field: string }) => field.field === "invoice_number");
+    const number = published.values.find(
+      (field: { field: string }) => field.field === "invoice_number",
+    );
     assert.ok(number);
     assert.equal(number.value, invoiceNumber.value);
     assert.equal(number.quote, quote);
@@ -120,10 +141,16 @@ test("Test 8: a stale writer cannot publish or fail a recovered run", async t =>
   }
 
   assert.ok(staleReplyReturned);
-  assert.deepEqual(errors.mock.calls.map(call => call.arguments), []);
+  assert.deepEqual(
+    errors.mock.calls.map(call => call.arguments),
+    [],
+  );
   assert.equal(await failRun(runId, 1, "provider_error", "Late provider failure"), false);
   assert.deepEqual(await detail(documentId), published);
-  const runs = await db.$client.query("select id, attempt, status from extraction_runs where version_id = $1", [versionId]);
+  const runs = await db.$client.query(
+    "select id, attempt, status from extraction_runs where version_id = $1",
+    [versionId],
+  );
   assert.deepEqual(runs.rows, [{ id: runId, attempt: 2, status: "succeeded" }]);
 });
 
@@ -137,12 +164,17 @@ test("Test 9: duplicate BullMQ deliveries and replay leave the committed fields 
   const events = new QueueEvents("extraction", { connection });
   await events.waitUntilReady();
   let release!: () => void;
-  const held = new Promise<void>(resolve => { release = resolve; });
+  const held = new Promise<void>(resolve => {
+    release = resolve;
+  });
   let claims = 0;
   const provider = async () => {
     claims++;
     await held;
-    return { status: 200, body: { stop_reason: "end_turn", content: [{ type: "text", text: "{}" }] } };
+    return {
+      status: 200,
+      body: { stop_reason: "end_turn", content: [{ type: "text", text: "{}" }] },
+    };
   };
   const close = [startWorker(provider), startWorker(provider)];
   const data = { runId, attempt: 1 };
@@ -159,9 +191,17 @@ test("Test 9: duplicate BullMQ deliveries and replay leave the committed fields 
     await replay.waitUntilFinished(events, 3000);
     assert.equal(claims, 1);
     assert.deepEqual(await detail(documentId), published);
-    assert.deepEqual(published.values.map((field: { field: string }) => field.field).sort(),
-      ["due_date", "invoice_number", "issue_date", "total_amount", "vendor_name"]);
-    const { rows } = await db.$client.query("select id, status, attempt from extraction_runs where version_id = $1", [versionId]);
+    assert.deepEqual(published.values.map((field: { field: string }) => field.field).sort(), [
+      "due_date",
+      "invoice_number",
+      "issue_date",
+      "total_amount",
+      "vendor_name",
+    ]);
+    const { rows } = await db.$client.query(
+      "select id, status, attempt from extraction_runs where version_id = $1",
+      [versionId],
+    );
     assert.deepEqual(rows, [{ id: runId, status: "succeeded", attempt: 1 }]);
   } finally {
     release();
@@ -179,7 +219,10 @@ test("Test 11: three killed workers exhaust the run and expired processing reads
     assert.equal((await detail(documentId)).status, "extracting");
     assert.deepEqual(await worker.stop("SIGKILL"), [null, "SIGKILL"]);
     await until(async () => (await detail(documentId)).status === "queued");
-    const { rows } = await db.$client.query("select status, attempt from extraction_runs where id = $1", [runId]);
+    const { rows } = await db.$client.query(
+      "select status, attempt from extraction_runs where id = $1",
+      [runId],
+    );
     assert.deepEqual(rows, [{ status: "processing", attempt }]);
   }
   const fourth = workerProcess(t);
@@ -187,7 +230,10 @@ test("Test 11: three killed workers exhaust the run and expired processing reads
   assert.equal((await detail(documentId)).error.code, "worker_interrupted");
   await delay(5100);
   assert.deepEqual(fourth.calls, []);
-  const { rows } = await db.$client.query("select status, attempt from extraction_runs where id = $1", [runId]);
+  const { rows } = await db.$client.query(
+    "select status, attempt from extraction_runs where id = $1",
+    [runId],
+  );
   assert.deepEqual(rows, [{ status: "failed", attempt: 3 }]);
   await fourth.stop("SIGTERM");
 });

@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { formatMoney, ground, parseMoney, presentMoney, readMoney, readValue } from "./evidence.js";
+import {
+  formatMoney,
+  validateEvidence,
+  parseMoney,
+  presentMoney,
+  readMoney,
+  readValue,
+} from "./index.js";
 
 const invoice = `MERIDIAN OFFICE SUPPLIES LLC
 482 Commerce Way, Suite 210
@@ -15,7 +22,11 @@ const invoiceFields = {
   invoice_number: { value: "INV-2025-0847", quote: "Invoice Number: INV-2025-0847", reason: null },
   issue_date: { value: "2025-09-14", quote: "Issue Date: 2025-09-14", reason: null },
   due_date: { value: "2025-10-14", quote: "Due Date: 2025-10-14", reason: null },
-  vendor_name: { value: "MERIDIAN OFFICE SUPPLIES LLC", quote: "MERIDIAN OFFICE SUPPLIES LLC", reason: null },
+  vendor_name: {
+    value: "MERIDIAN OFFICE SUPPLIES LLC",
+    quote: "MERIDIAN OFFICE SUPPLIES LLC",
+    reason: null,
+  },
   total_amount: { value: "$5,230.29", quote: "Total Due: $5,230.29", reason: null },
 };
 
@@ -28,7 +39,7 @@ test("invoice-001's five full values still verify", () => {
     ["money", invoiceFields.total_amount],
   ] as const) {
     const stored = field.value === "$5,230.29" ? "523029" : field.value;
-    const result = ground(invoice, type, field);
+    const result = validateEvidence(invoice, type, field);
     assert.equal(result.gapCode, null, field.value);
     assert.equal(result.value, stored);
     assert.equal(result.quote, field.quote);
@@ -44,14 +55,21 @@ test("clipped amounts, dates and identifiers do not verify", () => {
     { value: "INV-2025", quote: "Invoice Number: INV-2025-0847", type: "string" },
   ];
   for (const field of clipped) {
-    const result = ground(invoice + "\nAmount: $3,525.00", field.type, { ...field, reason: null });
+    const result = validateEvidence(invoice + "\nAmount: $3,525.00", field.type, {
+      ...field,
+      reason: null,
+    });
     assert.equal(result.value, null, field.value);
-    assert.equal(result.gapCode, field.value === "2025-10" ? "invalid_value" : "value_not_in_evidence", field.value);
+    assert.equal(
+      result.gapCode,
+      field.value === "2025-10" ? "invalid_value" : "value_not_in_evidence",
+      field.value,
+    );
   }
 });
 
 test("a clipped quote is not found in the source", () => {
-  const result = ground(invoice, "money", {
+  const result = validateEvidence(invoice, "money", {
     value: "$5,230.29",
     quote: "Total Due: $5,230",
     reason: null,
@@ -61,15 +79,19 @@ test("a clipped quote is not found in the source", () => {
 });
 
 test("stores money as integer cents and dates as ISO", () => {
-  const money = ground(invoice, "money", invoiceFields.total_amount);
+  const money = validateEvidence(invoice, "money", invoiceFields.total_amount);
   assert.equal(money.value, "523029");
   assert.equal(money.quote, "Total Due: $5,230.29");
-  const english = ground("The term ends March 1, 2025.", "date", {
-    value: "March 1, 2025", quote: "The term ends March 1, 2025.", reason: null,
+  const english = validateEvidence("The term ends March 1, 2025.", "date", {
+    value: "March 1, 2025",
+    quote: "The term ends March 1, 2025.",
+    reason: null,
   });
   assert.equal(english.value, "2025-03-01");
-  const fromIso = ground("The term ends March 1, 2025.", "date", {
-    value: "2025-03-01", quote: "The term ends March 1, 2025.", reason: null,
+  const fromIso = validateEvidence("The term ends March 1, 2025.", "date", {
+    value: "2025-03-01",
+    quote: "The term ends March 1, 2025.",
+    reason: null,
   });
   assert.equal(fromIso.value, "2025-03-01");
 });
@@ -80,17 +102,21 @@ unless terminated earlier in accordance with this Agreement.`;
 
 test("a wrapped quote matches and a case-changed quote does not", () => {
   const quote = "twenty-four (24) months, commencing on March 1, 2025";
-  const result = ground(lease, "date", { value: "March 1, 2025", quote, reason: null });
+  const result = validateEvidence(lease, "date", { value: "March 1, 2025", quote, reason: null });
   assert.equal(result.gapCode, null);
   assert.equal(result.value, "2025-03-01");
   assert.equal(result.quote, quote);
-  const cased = ground(lease, "date", { value: "March 1, 2025", quote: quote.toUpperCase(), reason: null });
+  const cased = validateEvidence(lease, "date", {
+    value: "March 1, 2025",
+    quote: quote.toUpperCase(),
+    reason: null,
+  });
   assert.equal(cased.value, null);
   assert.equal(cased.gapCode, "evidence_not_found");
 });
 
 test("a title-cased vendor stores the document's spelling", () => {
-  const result = ground("MERIDIAN OFFICE SUPPLIES LLC", "string", {
+  const result = validateEvidence("MERIDIAN OFFICE SUPPLIES LLC", "string", {
     value: "Meridian Office Supplies Llc",
     quote: "MERIDIAN OFFICE SUPPLIES LLC",
     reason: null,
@@ -100,31 +126,51 @@ test("a title-cased vendor stores the document's spelling", () => {
 });
 
 test("stores a whole-dollar amount, a count and a percent", () => {
-  const money = ground("Average asking rent reached $1,985 per month", "money", {
-    value: "$1,985", quote: "Average asking rent reached $1,985 per month", reason: null,
+  const money = validateEvidence("Average asking rent reached $1,985 per month", "money", {
+    value: "$1,985",
+    quote: "Average asking rent reached $1,985 per month",
+    reason: null,
   });
   assert.equal(money.value, "198500");
-  const count = ground(lease, "number", {
-    value: "24", quote: "twenty-four (24) months", reason: null,
+  const count = validateEvidence(lease, "number", {
+    value: "24",
+    quote: "twenty-four (24) months",
+    reason: null,
   });
   assert.equal(count.value, "24");
-  const parenthesized = ground(lease, "number", {
-    value: "(24)", quote: "twenty-four (24) months", reason: null,
+  const parenthesized = validateEvidence(lease, "number", {
+    value: "(24)",
+    quote: "twenty-four (24) months",
+    reason: null,
   });
   assert.equal(parenthesized.value, "24");
-  const percent = ground("The overall vacancy rate declined to 4.2%, down from 4.9%.", "percent", {
-    value: "4.2%", quote: "The overall vacancy rate declined to 4.2%, down from 4.9%.", reason: null,
-  });
+  const percent = validateEvidence(
+    "The overall vacancy rate declined to 4.2%, down from 4.9%.",
+    "percent",
+    {
+      value: "4.2%",
+      quote: "The overall vacancy rate declined to 4.2%, down from 4.9%.",
+      reason: null,
+    },
+  );
   assert.equal(percent.value, "4.2");
-  const bare = ground("The overall vacancy rate declined to 4.2%, down from 4.9%.", "percent", {
-    value: "4.2", quote: "vacancy rate declined to 4.2%", reason: null,
-  });
+  const bare = validateEvidence(
+    "The overall vacancy rate declined to 4.2%, down from 4.9%.",
+    "percent",
+    {
+      value: "4.2",
+      quote: "vacancy rate declined to 4.2%",
+      reason: null,
+    },
+  );
   assert.equal(bare.value, "4.2");
 });
 
 test("a clipped percent does not verify", () => {
-  const result = ground("The overall vacancy rate declined to 4.2%.", "percent", {
-    value: "4", quote: "vacancy rate declined to 4.2%", reason: null,
+  const result = validateEvidence("The overall vacancy rate declined to 4.2%.", "percent", {
+    value: "4",
+    quote: "vacancy rate declined to 4.2%",
+    reason: null,
   });
   assert.equal(result.value, null);
   assert.equal(result.gapCode, "value_not_in_evidence");
@@ -133,11 +179,15 @@ test("a clipped percent does not verify", () => {
 test("money matching is exact to every decimal and uses no floating point", () => {
   const quote = "Total Due: $5,230.29";
   for (const value of ["5230.3", "5230.290", "5230.28"]) {
-    const result = ground(invoice, "money", { value, quote, reason: null });
+    const result = validateEvidence(invoice, "money", { value, quote, reason: null });
     assert.equal(result.value, null, value);
-    assert.equal(result.gapCode, value === "5230.290" ? "invalid_value" : "value_not_in_evidence", value);
+    assert.equal(
+      result.gapCode,
+      value === "5230.290" ? "invalid_value" : "value_not_in_evidence",
+      value,
+    );
   }
-  const printed = ground(invoice, "money", { value: "$5,230.29", quote, reason: null });
+  const printed = validateEvidence(invoice, "money", { value: "$5,230.29", quote, reason: null });
   assert.equal(printed.value, "523029");
 });
 
@@ -162,11 +212,19 @@ test("money evidence rejects signs, currency words and unclear context", () => {
   ];
   for (const [text, amount] of cases) {
     for (const quote of [text, amount]) {
-      const result = ground(text, "money", { value: amount, quote, reason: null });
+      const result = validateEvidence(text, "money", { value: amount, quote, reason: null });
       assert.equal(result.value, null, `${JSON.stringify(text)} quoted as ${quote}`);
     }
   }
-  for (const garbage of ["50.00 pounds", "$$50", "5,23.00", "50.123", "XYZ 50.00", "$50.00 EUR", "abc"]) {
+  for (const garbage of [
+    "50.00 pounds",
+    "$$50",
+    "5,23.00",
+    "50.123",
+    "XYZ 50.00",
+    "$50.00 EUR",
+    "abc",
+  ]) {
     assert.equal(parseMoney(garbage), undefined, garbage);
   }
 });
@@ -185,12 +243,18 @@ test("money evidence accepts a currency symbol or ISO code next to the amount", 
     ["Fee: USD 50.00", "USD 50.00", "5000", "USD"],
     ["Fee: 50.00", "50.00", "5000", "USD"],
   ]) {
-    const result = ground(text, "money", { value, quote: text, reason: null });
+    const result = validateEvidence(text, "money", { value, quote: text, reason: null });
     assert.deepEqual([result.value, result.currency], [cents, currency], text);
   }
-  assert.equal(ground("Total: JPY 5,230.29", "money", {
-    value: "5,230.29", quote: "Total: JPY 5,230.29", reason: null,
-  }).value, null, "a bare value means USD, so it does not match a JPY amount");
+  assert.equal(
+    validateEvidence("Total: JPY 5,230.29", "money", {
+      value: "5,230.29",
+      quote: "Total: JPY 5,230.29",
+      reason: null,
+    }).value,
+    null,
+    "a bare value means USD, so it does not match a JPY amount",
+  );
 });
 
 test("money evidence accepts bare and dollar-prefixed amounts in allowed passages", () => {
@@ -203,18 +267,23 @@ test("money evidence accepts bare and dollar-prefixed amounts in allowed passage
     ["Total Due:\n$50.00", "Total Due: $50.00"],
     ["Total Due:\n$50.00", "$50.00"],
   ]) {
-    assert.equal(ground(text, "money", { value: "50.00", quote, reason: null }).value, "5000", text);
+    assert.equal(
+      validateEvidence(text, "money", { value: "50.00", quote, reason: null }).value,
+      "5000",
+      text,
+    );
   }
 });
-
 
 test("currency words elsewhere in the document do not gap a valid amount", () => {
   const text = `123 Oak Dr
 All amounts in USD
 Payment is denominated in euros.
 Total Due: $5,230.29`;
-  const result = ground(text, "money", {
-    value: "$5,230.29", quote: "Total Due: $5,230.29", reason: null,
+  const result = validateEvidence(text, "money", {
+    value: "$5,230.29",
+    quote: "Total Due: $5,230.29",
+    reason: null,
   });
   assert.equal(result.value, "523029");
 });
@@ -224,12 +293,22 @@ test("money amounts may have 0, 1 or 2 decimals", () => {
   assert.equal(parseMoney("$123"), "12300");
   assert.equal(parseMoney("$1,985"), "198500");
   assert.equal(parseMoney("$5,230.29"), "523029");
-  assert.equal(ground("Total: $1212.2", "money", {
-    value: "$1212.2", quote: "Total: $1212.2", reason: null,
-  }).value, "121220");
-  assert.equal(ground("Total: $123", "money", {
-    value: "$123", quote: "Total: $123", reason: null,
-  }).value, "12300");
+  assert.equal(
+    validateEvidence("Total: $1212.2", "money", {
+      value: "$1212.2",
+      quote: "Total: $1212.2",
+      reason: null,
+    }).value,
+    "121220",
+  );
+  assert.equal(
+    validateEvidence("Total: $123", "money", {
+      value: "$123",
+      quote: "Total: $123",
+      reason: null,
+    }).value,
+    "12300",
+  );
 });
 
 test("cents format as decimals and round-trip through the parser", () => {
@@ -239,7 +318,8 @@ test("cents format as decimals and round-trip through the parser", () => {
   assert.equal(parseMoney(formatMoney("198500")), "198500");
   assert.equal(parseMoney("6126.45"), "612645");
   assert.equal(formatMoney("612645"), "6126.45");
-  for (const legacy of ["", "$50.00", "invalid", "-9999", "1985.00", "5000 JPY"]) assert.equal(formatMoney(legacy), legacy);
+  for (const legacy of ["", "$50.00", "invalid", "-9999", "1985.00", "5000 JPY"])
+    assert.equal(formatMoney(legacy), legacy);
 });
 
 test("presented money keeps its currency through the parser", () => {
@@ -249,7 +329,12 @@ test("presented money keeps its currency through the parser", () => {
   assert.equal(presentMoney("120000", "INR"), "₹1,200.00");
   assert.equal(presentMoney("5000", "CHF"), "CHF 50.00");
   assert.equal(presentMoney("not-cents", "EUR"), "not-cents");
-  for (const [cents, currency] of [["523029", "USD"], ["523029", "JPY"], ["5000", "EUR"], ["5000", "CHF"]] as const) {
+  for (const [cents, currency] of [
+    ["523029", "USD"],
+    ["523029", "JPY"],
+    ["5000", "EUR"],
+    ["5000", "CHF"],
+  ] as const) {
     assert.deepEqual(readMoney(presentMoney(cents, currency)), { value: cents, currency });
   }
 });
@@ -259,9 +344,18 @@ test("readValue returns the currency for money and null for other types", () => 
   assert.deepEqual(readValue("money", "$50"), { value: "5000", currency: "USD" });
   assert.deepEqual(readValue("date", "March 1, 2025"), { value: "2025-03-01", currency: null });
   assert.equal(readValue("money", "50.00 pounds"), undefined);
-  const date = ground("Issue Date: 2025-09-14", "date", { value: "2025-09-14", quote: "Issue Date: 2025-09-14", reason: null });
+  const date = validateEvidence("Issue Date: 2025-09-14", "date", {
+    value: "2025-09-14",
+    quote: "Issue Date: 2025-09-14",
+    reason: null,
+  });
   assert.equal(date.currency, null);
-  assert.equal(ground("Total Due: $5,230.29", "money", {
-    value: "$5,230.29", quote: "Total Due: $5,230.29", reason: null,
-  }).currency, "USD");
+  assert.equal(
+    validateEvidence("Total Due: $5,230.29", "money", {
+      value: "$5,230.29",
+      quote: "Total Due: $5,230.29",
+      reason: null,
+    }).currency,
+    "USD",
+  );
 });

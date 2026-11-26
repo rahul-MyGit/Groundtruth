@@ -22,7 +22,11 @@ function errorMessage(payload: unknown, fallback: string) {
   return fallback;
 }
 
-export async function readApi<T>(url: string | URL, schema: Schema<T>, signal?: AbortSignal): Promise<T> {
+export async function readApi<T>(
+  url: string | URL,
+  schema: Schema<T>,
+  signal?: AbortSignal,
+): Promise<T> {
   const response = await fetch(url, { cache: "no-store", signal });
   const payload = await readJson(response);
   if (!response.ok) throw new ApiError(response.status, "Could not load the latest document data.");
@@ -42,7 +46,10 @@ export async function sendApi(path: string, body: FormData | object) {
 }
 
 export class ApiError extends Error {
-  constructor(public readonly status: number, message: string) {
+  constructor(
+    public readonly status: number,
+    message: string,
+  ) {
     super(message);
   }
 }

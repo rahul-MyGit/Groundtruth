@@ -1,6 +1,10 @@
 {
   "$schema": "https://turborepo.com/schema.json",
-  "globalDependencies": ["tsconfig.base.json", "eslint.config.mjs", "fixtures/expected-fields.json"],
+  "globalDependencies": [
+    "tsconfig.base.json",
+    "eslint.config.mjs",
+    "fixtures/expected-fields.json"
+  ],
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
@@ -10,9 +14,20 @@
       "dependsOn": ["^build"],
       "cache": false,
       "persistent": true,
-      "passThroughEnv": ["DATABASE_URL", "REDIS_URL", "WORKER_CONCURRENCY", "LEASE_SECONDS", "HEARTBEAT_MS", "LLM_MODEL"]
+      "passThroughEnv": [
+        "DATABASE_URL",
+        "REDIS_URL",
+        "WORKER_CONCURRENCY",
+        "LEASE_SECONDS",
+        "HEARTBEAT_MS",
+        "LLM_MODEL"
+      ]
     },
-    "test": { "dependsOn": ["^build", "@lomi/worker#build"], "cache": false, "passThroughEnv": ["DATABASE_URL"] },
+    "test": {
+      "dependsOn": ["^build", "@lomi/worker#build"],
+      "cache": false,
+      "passThroughEnv": ["DATABASE_URL"]
+    },
     "typecheck": { "dependsOn": ["^build"] },
     "@lomi/integration#typecheck": { "dependsOn": ["^build", "@lomi/worker#build"] },
     "lint": {}

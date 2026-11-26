@@ -1,0 +1,8 @@
+dist
+.next
+.turbo
+next-env.d.ts
+pnpm-lock.yaml
+fixtures
+packages/db/migrations
+*.md
