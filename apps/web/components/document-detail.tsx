@@ -45,7 +45,7 @@ function LastExtracted({ id, version }: { id: string; version: number }) {
 function historyNote(isCurrent: boolean, status: string) {
   if (isCurrent) return "";
   if (isActive(status)) return " · Read-only history · still extracting";
-  return " · Read-only history · superseded";
+  return " · Previous version";
 }
 
 function callFields(call: Detail["calls"][number]) {
