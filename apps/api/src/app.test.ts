@@ -1,13 +1,9 @@
 import assert from "node:assert/strict";
 import { db, listDocuments, readVersionPdf } from "@lomi/db";
-import { after, before, test } from "node:test";
+import { after, test } from "node:test";
 import request from "supertest";
 import { createApp } from "./app.js";
 
-before(async () => {
-  const database = await db.$client.query("select current_database() as name");
-  assert.match(database.rows[0].name, /^lomi_test_\d+$/);
-});
 after(() => db.$client.end());
 
 test("GET /documents reads the list and returns an empty items array", async () => {
@@ -30,6 +26,8 @@ const pdf = Buffer.from("%PDF-1.7\n");
 const post = () => api.post("/documents");
 
 test("invalid uploads return 400 without creating documents", async () => {
+  const database = await db.$client.query("select current_database() as name");
+  assert.match(database.rows[0].name, /^lomi_test_\d+$/);
   const invalid = [
     post().field("type", "invoice"),
     post().attach("file", pdf, "a.pdf"),
@@ -46,6 +44,8 @@ test("invalid uploads return 400 without creating documents", async () => {
 });
 
 test("a committed upload is queued in list and detail", async () => {
+  const database = await db.$client.query("select current_database() as name");
+  assert.match(database.rows[0].name, /^lomi_test_\d+$/);
   const upload = () => post().field("type", "lease").attach("file", pdf, "sample.txt").expect(202);
   const first = await upload();
   const { body, headers } = await upload();
