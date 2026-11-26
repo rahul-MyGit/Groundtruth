@@ -1,7 +1,10 @@
 import { documentList } from "@lomi/contracts";
+import { connection } from "next/server";
 
 export default async function DocumentsPage() {
-  const response = await fetch("http://127.0.0.1:3000/api/documents", { cache: "no-store" });
+  await connection();
+  const origin = process.env.API_URL ?? "http://127.0.0.1:3000";
+  const response = await fetch(new URL("/api/documents", origin), { cache: "no-store" });
   if (!response.ok) throw new Error("Could not load documents.");
   const { items } = documentList.parse(await response.json());
 
