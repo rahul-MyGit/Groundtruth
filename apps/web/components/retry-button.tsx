@@ -1,26 +1,21 @@
 "use client";
 
 import { useActionState } from "react";
-import { useRouter } from "next/navigation";
+import { ApiError, documentPath, sendApi } from "../lib/api";
 
-export function RetryButton({ id, version }: { id: string; version: number }) {
-  const router = useRouter();
+export function RetryButton({ id, version, onUpdated }: { id: string; version: number; onUpdated: () => Promise<void> }) {
   const [error, retry, pending] = useActionState(async () => {
     try {
-      const response = await fetch(`/api/documents/${encodeURIComponent(id)}/retry`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ version }),
-      });
-      return response.ok ? "" : (await response.json()).error.message as string;
-    } catch {
-      return "Could not confirm the retry. Refresh and check the status.";
+      await sendApi(`${documentPath(id)}/retry`, { version });
+      return "";
+    } catch (error) {
+      return error instanceof ApiError ? error.message : "Could not confirm the retry. Check the current status.";
     } finally {
-      router.refresh();
+      await onUpdated();
     }
   }, "");
   return <form action={retry}>
-    <button disabled={pending}>Retry</button>
+    <button disabled={pending}>{pending ? "Retrying…" : "Retry"}</button>
     {error && <p role="alert">{error}</p>}
   </form>;
 }

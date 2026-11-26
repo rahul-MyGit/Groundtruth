@@ -8,6 +8,7 @@
     "test": "sh test.sh"
   },
   "devDependencies": {
+    "@lomi/contracts": "workspace:*",
     "@lomi/db": "workspace:*",
     "bullmq": "^6.7.10",
     "@types/supertest": "^6.0.3",

@@ -1,4 +1,4 @@
-function normalize(text: string) {
+export function normalize(text: string) {
   return text.replace(/[‘-‛]/gu, "'").replace(/[“-‟]/gu, '"').replace(/[‐-―−]/gu, "-")
     .replace(/\p{White_Space}+/gu, " ").trim();
 }
@@ -24,7 +24,7 @@ function blocked(text: string, outside: number, inside: number) {
   return false;
 }
 
-function findBounded(haystack: string, needle: string, ignoreCase: boolean) {
+export function findBounded(haystack: string, needle: string, ignoreCase: boolean) {
   if (!needle) return undefined;
   const pattern = new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), ignoreCase ? "igu" : "gu");
   let match;
@@ -45,6 +45,7 @@ export function parseMoney(text: string) {
 }
 
 export function formatMoney(cents: string) {
+  if (!/^\d+$/.test(cents)) return cents;
   const amount = BigInt(cents);
   const dollars = amount / 100n;
   const remainder = amount % 100n;
@@ -109,6 +110,12 @@ function tokens(quote: string, parse: (text: string) => string | undefined) {
   return found;
 }
 
+export function parseValue(type: string, text: string) {
+  const value = normalize(text);
+  if (!value) return undefined;
+  return parsers[type] ? parsers[type](value) : value;
+}
+
 export function ground(text: string, type: string, field?: { value: string | null; quote: string | null; reason: string | null }) {
   if (!field) return gap("missing_from_response", "Provider omitted this field.");
   if (!field.value?.trim()) return gap("not_found", field.reason?.trim() || "No value found.");
@@ -117,7 +124,7 @@ export function ground(text: string, type: string, field?: { value: string | nul
   if (!findBounded(normalize(text), quote, false)) return gap("evidence_not_found", "Passage absent from this version.");
   const parse = parsers[type];
   if (parse) {
-    const expected = parse(normalize(field.value));
+    const expected = parseValue(type, field.value);
     if (!expected) return gap("invalid_value", "Typed value could not be parsed.");
     if (!tokens(quote, parse).has(expected)) return gap("value_not_in_evidence", "Value absent from its passage.");
     return { value: expected, quote, gapCode: null, gapReason: null };

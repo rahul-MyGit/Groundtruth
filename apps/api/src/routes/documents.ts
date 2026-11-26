@@ -1,7 +1,7 @@
 import { Router, type RequestHandler } from "express";
 import multer from "multer";
 import { retryFields, uploadFields, versionQuery, revisionFields } from "@lomi/contracts";
-import { getDocument, ingest, retryRun } from "@lomi/db";
+import { getDocument, getProgress, ingest, retryRun } from "@lomi/db";
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -60,6 +60,12 @@ documentsRouter.post("/:id/retry", async (req, res) => {
   } else {
     res.location(`/documents/${req.params.id}`).status(result.kind === "created" ? 202 : 200).json(result.receipt);
   }
+});
+
+documentsRouter.get("/:id/progress", async (req, res) => {
+  const progress = await getProgress(req.params.id);
+  if (progress) res.json(progress);
+  else res.status(404).json({ error: { code: "not_found", message: "Document not found." } });
 });
 
 documentsRouter.get("/:id", async (req, res) => {

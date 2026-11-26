@@ -13,7 +13,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
-import { documentTypes } from "@lomi/contracts";
+import { documentTypes, fieldTypes } from "@lomi/contracts";
 
 const bytea = customType<{ data: Buffer }>({ dataType: () => "bytea" });
 const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
@@ -103,12 +103,12 @@ export const extractedValues = pgTable("extracted_values", {
   versionId: uuid("version_id").notNull().references(() => documentVersions.id),
   runId: uuid("run_id").notNull().references(() => extractionRuns.id),
   fieldKey: text("field_key").notNull(),
-  fieldType: text("field_type").notNull(),
+  fieldType: text("field_type", { enum: fieldTypes }).notNull(),
   value: text(),
   gapCode: text("gap_code"),
   gapReason: text("gap_reason"),
   previousValueId: uuid("previous_value_id").references((): AnyPgColumn => extractedValues.id),
-  changeStatus: text("change_status").notNull(),
+  changeStatus: text("change_status", { enum: ["new", "unchanged", "changed"] }).notNull(),
   changeReason: text("change_reason").notNull(),
   quote: text(),
 }, (t) => [
@@ -127,7 +127,7 @@ export const reviews = pgTable("reviews", {
   id: uuid().primaryKey().defaultRandom(),
   valueId: uuid("value_id").notNull().references(() => extractedValues.id),
   revision: integer().notNull(),
-  action: text().notNull(),
+  action: text({ enum: ["approve", "correct"] }).notNull(),
   correctedValue: text("corrected_value"),
   note: text(),
   sourceReviewId: uuid("source_review_id").references((): AnyPgColumn => reviews.id),

@@ -1,5 +1,6 @@
 import express, { type ErrorRequestHandler, type Express } from "express";
 import { documentsRouter } from "./routes/documents.js";
+import { reviewsRouter } from "./routes/reviews.js";
 import type { DocumentList } from "@lomi/contracts";
 
 export function createApp(listDocuments: () => Promise<DocumentList["items"]>): Express {
@@ -16,6 +17,7 @@ export function createApp(listDocuments: () => Promise<DocumentList["items"]>): 
   });
 
   app.use("/documents", documentsRouter);
+  app.use("/values", reviewsRouter);
 
   const handleError: ErrorRequestHandler = (_error, _req, res, _next) => {
     if (_error instanceof SyntaxError && "status" in _error && _error.status === 400) {

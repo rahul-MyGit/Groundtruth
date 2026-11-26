@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@lomi/contracts": "workspace:*",
+    "@lomi/core": "workspace:*",
     "drizzle-orm": "^0.45.0",
     "pg": "^8.16.0"
   },

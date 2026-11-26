@@ -7,6 +7,6 @@
     "build": "tsc",
     "lint": "eslint . --max-warnings 0",
     "typecheck": "tsc --noEmit -p tsconfig.typecheck.json",
-    "test": "tsx --test --test-concurrency=1 src/evidence.test.ts"
+    "test": "tsx --test --test-concurrency=1 src/evidence.test.ts src/carry.test.ts"
   }
 }
