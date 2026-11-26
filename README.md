@@ -40,7 +40,7 @@ If Redis is flushed, the worker rebuilds the queue from Postgres. Delivering the
 
 A verbatim quote matches the same PDF version exactly, including case, after the app collapses whitespace and standardizes curly quotes and dashes. A quote can span lines or pages. The app checks the whole value, so `Total Due: $5,230` cannot support an amount printed as `Total Due: $5,230.29`. Text values use the spelling in the PDF. Dates use ISO format, and the app checks counts and percentages as numbers.
 
-USD amounts can be plain digits or start with `$`, with optional thousands separators and either zero or two decimal places. The entire quote and the surrounding source line or clause must fit an allowed pattern, such as a standalone amount, `Total Due: $50.00`, or a rent phrase ending in `per month`. The app stores amounts as integer cents. Anything outside these formats becomes a gap with a reason.
+USD amounts can be plain digits or start with `$`, with optional thousands separators and 0, 1 or 2 decimal places. A letter or currency symbol attached or sitting next to the amount is rejected. The app stores amounts as integer cents. Anything outside these formats becomes a gap with a reason.
 
 A new upload becomes the current version immediately. The older job finishes and stays available in read-only history. The new job compares its results with the most recent earlier version that finished successfully. A review carries forward if the extracted value is the same and the previous quote still appears in the new PDF. Otherwise the reviewer sees the old value and decision next to the new one. Uploading the current PDF again reuses that version. Uploading an older PDF creates a new version.
 

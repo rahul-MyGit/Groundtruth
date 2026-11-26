@@ -158,7 +158,10 @@ test("money evidence rejects signs and any context outside the USD allow-list", 
     ["Total: €5,230.29", "5,230.29"],
     ["5,230.29 €", "5,230.29"],
     ["50.00-", "50.00"],
-    ["Payment is denominated in euros. Total: $50.00", "$50.00"],
+    ["JPY 5,230.29", "5,230.29"],
+    ["CHF 50.00", "50.00"],
+    ["50.00 yen", "50.00"],
+    ["50.00 pounds", "50.00"],
     ["Total (EUR):\n5,230.29", "5,230.29"],
   ];
   for (const [text, amount] of cases) {
@@ -184,6 +187,18 @@ test("money evidence accepts bare and dollar-prefixed amounts in allowed passage
   ]) {
     assert.equal(ground(text, "money", { value: "50.00", quote, reason: null }).value, "5000", text);
   }
+});
+
+
+test("currency words elsewhere in the document do not gap a valid amount", () => {
+  const text = `123 Oak Dr
+All amounts in USD
+Payment is denominated in euros.
+Total Due: $5,230.29`;
+  const result = ground(text, "money", {
+    value: "$5,230.29", quote: "Total Due: $5,230.29", reason: null,
+  });
+  assert.equal(result.value, "523029");
 });
 
 test("money amounts may have 0, 1 or 2 decimals", () => {

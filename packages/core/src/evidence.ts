@@ -1,10 +1,6 @@
 export function normalize(text: string) {
-  return normalizeWhitespace(text, false);
-}
-
-function normalizeWhitespace(text: string, keepLineBreaks: boolean) {
   return text.replace(/[‘-‛]/gu, "'").replace(/[“-‟]/gu, '"').replace(/[‐-―−]/gu, "-")
-    .replace(/\p{White_Space}+/gu, spaces => keepLineBreaks && /[\r\n\f]/.test(spaces) ? "\n" : " ").trim();
+    .replace(/\p{White_Space}+/gu, " ").trim();
 }
 
 const gap = (gapCode: string, gapReason: string) => ({ value: null, quote: null, gapCode, gapReason });
@@ -42,8 +38,10 @@ export function findBounded(text: string, phrase: string, ignoreCase: boolean) {
   return undefined;
 }
 
+const moneyToken = String.raw`\$?(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?`;
+
 export function parseMoney(text: string) {
-  const match = text.trim().match(/^\$?(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?$/);
+  const match = text.trim().match(new RegExp(`^${moneyToken}$`));
   if (!match) return undefined;
   const cents = BigInt(match[1].replaceAll(",", "")) * 100n + BigInt((match[2] ?? "").padEnd(2, "0"));
   return cents.toString();
@@ -57,16 +55,16 @@ export function formatMoney(cents: string) {
   return `${dollars}.${remainder.toString().padStart(2, "0")}`;
 }
 
-// A money token is an optional "$", digits with optional thousands commas, and up to two decimals.
 function moneyTokens(text: string) {
-  return text.matchAll(/\$?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?/g);
+  return text.matchAll(new RegExp(moneyToken, "g"));
 }
 
-function hasOtherCurrency(text: string) {
-  if (/[A-Za-z]\$/.test(text)) return true;
-  const rest = text.replace(/\$?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?/g, " ");
-  if (/[$\p{Sc}]/u.test(rest)) return true;
-  return /\b(?:eur|euros?|usd|gbp|inr|cad|rs|cr|dr)\b/i.test(rest);
+function isLetter(ch: string | undefined) {
+  return !!ch && /\p{L}/u.test(ch);
+}
+
+function isCurrencyMark(ch: string | undefined) {
+  return !!ch && ch !== "$" && /\p{Sc}/u.test(ch);
 }
 
 function signedAt(text: string, start: number, end: number) {
@@ -75,9 +73,57 @@ function signedAt(text: string, start: number, end: number) {
   return prev === "-" || prev === "+" || prev === "(" || next === "-" || next === ")";
 }
 
-function quoteSupportsMoney(text: string, quote: string, expected: string) {
-  if (hasOtherCurrency(quote) || hasOtherCurrency(text)) return false;
-  const source = normalize(text);
+function skipSpacesLeft(text: string, index: number) {
+  while (index >= 0 && /\s/.test(text[index])) index--;
+  return index;
+}
+
+function skipSpacesRight(text: string, index: number) {
+  while (index < text.length && /\s/.test(text[index])) index++;
+  return index;
+}
+
+// Fail if a letter or non-$ currency symbol is attached to the amount or sits next to it.
+// A label ending in ":" is allowed; a parenthetical immediately before that colon is not.
+// A following word is only rejected for a bare amount, so "$1,985 per month" still matches.
+function badNeighbour(text: string, start: number, end: number, token: string) {
+  const leftAttached = text[start - 1];
+  const rightAttached = text[end];
+  if (isLetter(leftAttached) || isCurrencyMark(leftAttached)) return true;
+  if (isLetter(rightAttached) || isCurrencyMark(rightAttached)) return true;
+
+  const left = skipSpacesLeft(text, start - 1);
+  if (left >= 0) {
+    const ch = text[left];
+    if (ch === "-" || ch === "+" || ch === "(" || isCurrencyMark(ch)) return true;
+    if (ch === "." && left > 0 && isLetter(text[left - 1])) return true;
+    // A word before a bare amount is a currency code (JPY 50). A word before $50 is ordinary prose.
+    if (isLetter(ch) && !token.startsWith("$")) return true;
+    if (ch === "$") {
+      const beforeDollar = text[left - 1];
+      if (isLetter(beforeDollar) || isCurrencyMark(beforeDollar)) return true;
+      const sign = skipSpacesLeft(text, left - 1);
+      if (sign >= 0 && (text[sign] === "-" || text[sign] === "+" || text[sign] === "(")) return true;
+    }
+    if (ch === ":") {
+      const beforeColon = skipSpacesLeft(text, left - 1);
+      if (beforeColon >= 0 && text[beforeColon] === ")") {
+        const open = text.lastIndexOf("(", beforeColon);
+        if (open >= 0 && /\p{L}/u.test(text.slice(open, beforeColon + 1))) return true;
+      }
+    }
+  }
+
+  const right = skipSpacesRight(text, end);
+  if (right < text.length) {
+    const ch = text[right];
+    if (ch === "-" || ch === "+" || ch === "(" || isCurrencyMark(ch)) return true;
+    if (isLetter(ch) && !token.startsWith("$")) return true;
+  }
+  return false;
+}
+
+function quoteSupportsMoney(source: string, quote: string, expected: string) {
   for (const match of boundedMatches(source, quote, false)) {
     const from = match.index;
     const slice = source.slice(from, from + quote.length);
@@ -85,7 +131,7 @@ function quoteSupportsMoney(text: string, quote: string, expected: string) {
       const start = from + token.index;
       const end = start + token[0].length;
       if (blocked(source, start - 1, start) || blocked(source, end, end - 1)) continue;
-      if (signedAt(source, start, end)) continue;
+      if (signedAt(source, start, end) || badNeighbour(source, start, end, token[0])) continue;
       if (parseMoney(token[0]) === expected) return true;
     }
   }
@@ -160,7 +206,7 @@ export function ground(text: string, type: string, field?: { value: string | nul
   if (parse) {
     const expected = parseValue(type, field.value);
     if (!expected) return gap("invalid_value", "Typed value could not be parsed.");
-    const supported = type === "money" ? quoteSupportsMoney(text, quote, expected) : containsTypedValue(quote, parse, expected);
+    const supported = type === "money" ? quoteSupportsMoney(source, quote, expected) : containsTypedValue(quote, parse, expected);
     if (!supported) return gap("value_not_in_evidence", "Value absent from its passage.");
     return { value: expected, quote, gapCode: null, gapReason: null };
   }
