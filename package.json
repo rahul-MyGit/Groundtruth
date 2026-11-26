@@ -11,6 +11,7 @@
     "test": "turbo run test",
     "typecheck": "turbo run typecheck",
     "lint": "turbo run lint",
+    "seed": "pnpm --filter @lomi/contracts build && pnpm --filter @lomi/db seed",
     "migrate": "pnpm --filter @lomi/db migrate"
   },
   "devDependencies": {

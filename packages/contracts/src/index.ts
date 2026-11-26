@@ -1,12 +1,25 @@
 import { z } from "zod";
 
-export const documentTypes = ["invoice", "lease", "market_report"] as const;
+import { documentTypes } from "./catalogue.js";
+export { catalogue, documentTypes } from "./catalogue.js";
+
+export const uploadFields = z.object({ type: z.enum(documentTypes), title: z.string().trim().optional() });
+export type UploadFields = z.infer<typeof uploadFields>;
+const progress = z.object({
+  version: z.number(),
+  pending: z.number(), approved: z.number(), corrected: z.number(), carriedOver: z.number(),
+  changedPending: z.number(), unchangedUnreviewed: z.number(),
+});
 
 export const documentList = z.object({
   items: z.array(z.object({
     documentId: z.string(),
     type: z.enum(documentTypes),
     title: z.string(),
+    currentVersion: z.number(),
+    status: z.enum(["queued", "extracting", "extracted", "failed"]),
+    progress,
+    error: z.object({ code: z.string(), message: z.string() }).nullable(),
   })),
 });
 
