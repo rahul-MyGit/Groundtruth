@@ -3,7 +3,7 @@ export function normalize(text: string) {
     .replace(/\p{White_Space}+/gu, " ").trim();
 }
 
-const gap = (gapCode: string, gapReason: string) => ({ value: null, quote: null, gapCode, gapReason });
+const gap = (gapCode: string, gapReason: string) => ({ value: null, currency: null, quote: null, gapCode, gapReason });
 
 function isLetterOrDigit(ch: string | undefined) {
   return !!ch && /[\p{L}\p{N}]/u.test(ch);
@@ -52,25 +52,38 @@ function currencyCode(mark: string | undefined) {
   return isoCurrencyCodes.has(code) ? code : undefined;
 }
 
-// Money is stored as integer cents (x100). USD is plain cents ("523029");
-// any other currency keeps its code after the cents ("523029 JPY").
-export function parseMoney(text: string) {
+// Money is read as integer cents (x100) plus its currency code: "JPY 5,230.29" -> { value: "523029", currency: "JPY" }.
+export function readMoney(text: string) {
   const match = text.trim().match(new RegExp(`^(?:${moneyToken})$`));
   if (!match) return undefined;
   const [, before, whole, decimals, after] = match;
   const currency = currencyCode(before ?? after);
   if (!currency || (before && after && currencyCode(after) !== currency)) return undefined;
-  const cents = (BigInt(whole.replaceAll(",", "")) * 100n + BigInt((decimals ?? "").padEnd(2, "0"))).toString();
-  return currency === "USD" ? cents : `${cents} ${currency}`;
+  const cents = BigInt(whole.replaceAll(",", "")) * 100n + BigInt((decimals ?? "").padEnd(2, "0"));
+  return { value: cents.toString(), currency };
 }
 
-// "523029" -> "5230.29", "523029 JPY" -> "JPY 5230.29". Anything else is returned unchanged.
-export function formatMoney(value: string) {
-  const match = value.match(/^(\d+)(?: ([A-Z]{3}))?$/);
-  if (!match || (match[2] && !isoCurrencyCodes.has(match[2]))) return value;
-  const amount = BigInt(match[1]);
-  const plain = `${amount / 100n}.${(amount % 100n).toString().padStart(2, "0")}`;
-  return match[2] ? `${match[2]} ${plain}` : plain;
+export function parseMoney(text: string) {
+  return readMoney(text)?.value;
+}
+
+// "523029" -> "5230.29". Anything else is returned unchanged. The currency is stored separately.
+export function formatMoney(cents: string) {
+  if (!/^\d+$/.test(cents)) return cents;
+  const amount = BigInt(cents);
+  return `${amount / 100n}.${(amount % 100n).toString().padStart(2, "0")}`;
+}
+
+const symbolForCurrency = Object.fromEntries(Object.entries(currencyForSymbol).map(([symbol, code]) => [code, symbol]));
+
+// A stored amount shown so readMoney accepts it again: USD uses "$", other symbols use their mark, and every other code is written in front.
+export function presentMoney(cents: string, currency: string | null) {
+  if (!/^\d+$/.test(cents)) return cents;
+  const [whole, frac] = formatMoney(cents).split(".");
+  const grouped = `${whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}.${frac}`;
+  const code = currency ?? "USD";
+  const symbol = symbolForCurrency[code];
+  return symbol ? `${symbol}${grouped}` : `${code} ${grouped}`;
 }
 
 function moneyTokens(text: string) {
@@ -135,7 +148,7 @@ function badNeighbour(text: string, start: number, end: number, hasCurrency: boo
   return false;
 }
 
-function quoteSupportsMoney(source: string, quote: string, expected: string) {
+function quoteSupportsMoney(source: string, quote: string, expected: { value: string; currency: string }) {
   for (const match of boundedMatches(source, quote, false)) {
     const from = match.index;
     const slice = source.slice(from, from + quote.length);
@@ -145,7 +158,8 @@ function quoteSupportsMoney(source: string, quote: string, expected: string) {
       if (blocked(source, start - 1, start) || blocked(source, end, end - 1)) continue;
       const hasCurrency = token[1] !== undefined || token[4] !== undefined;
       if (signedAt(source, start, end) || badNeighbour(source, start, end, hasCurrency)) continue;
-      if (parseMoney(token[0]) === expected) return true;
+      const found = readMoney(token[0]);
+      if (found?.value === expected.value && found.currency === expected.currency) return true;
     }
   }
   return false;
@@ -203,9 +217,16 @@ function containsTypedValue(
 }
 
 export function parseValue(type: string, text: string) {
+  return readValue(type, text)?.value;
+}
+
+// A typed value plus its currency code. Only money has a currency; every other type gets null.
+export function readValue(type: string, text: string) {
   const value = normalize(text);
   if (!value) return undefined;
-  return parsers[type] ? parsers[type](value) : value;
+  if (type === "money") return readMoney(value);
+  const parsed = parsers[type] ? parsers[type](value) : value;
+  return parsed === undefined ? undefined : { value: parsed, currency: null };
 }
 
 export function ground(text: string, type: string, field?: { value: string | null; quote: string | null; reason: string | null }) {
@@ -215,15 +236,20 @@ export function ground(text: string, type: string, field?: { value: string | nul
   if (!quote) return gap("evidence_missing", "No source passage supplied.");
   const source = normalize(text);
   if (!findBounded(source, quote, false)) return gap("evidence_not_found", "Passage absent from this version.");
+  if (type === "money") {
+    const expected = readMoney(normalize(field.value));
+    if (!expected) return gap("invalid_value", "Typed value could not be parsed.");
+    if (!quoteSupportsMoney(source, quote, expected)) return gap("value_not_in_evidence", "Value absent from its passage.");
+    return { value: expected.value, currency: expected.currency, quote, gapCode: null, gapReason: null };
+  }
   const parse = parsers[type];
   if (parse) {
     const expected = parseValue(type, field.value);
     if (!expected) return gap("invalid_value", "Typed value could not be parsed.");
-    const supported = type === "money" ? quoteSupportsMoney(source, quote, expected) : containsTypedValue(quote, parse, expected);
-    if (!supported) return gap("value_not_in_evidence", "Value absent from its passage.");
-    return { value: expected, quote, gapCode: null, gapReason: null };
+    if (!containsTypedValue(quote, parse, expected)) return gap("value_not_in_evidence", "Value absent from its passage.");
+    return { value: expected, currency: null, quote, gapCode: null, gapReason: null };
   }
   const value = findBounded(quote, normalize(field.value), true);
   if (!value) return gap("value_not_in_evidence", "Value absent from its passage.");
-  return { value, quote, gapCode: null, gapReason: null };
+  return { value, currency: null, quote, gapCode: null, gapReason: null };
 }

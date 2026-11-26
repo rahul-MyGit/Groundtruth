@@ -1,6 +1,6 @@
 import { desc, eq } from "drizzle-orm";
 import type { ReviewInput } from "@lomi/contracts";
-import { countProgress, parseValue } from "@lomi/core";
+import { countProgress, readValue } from "@lomi/core";
 import { db } from "./documents.js";
 import { readFields } from "./fields.js";
 import { documents, documentVersions as versions, extractedValues, reviews } from "./schema.js";
@@ -25,10 +25,11 @@ export function saveReview(valueId: string, input: ReviewInput) {
       return { kind: "conflict" } as const;
     }
 
-    const correctedValue = input.action === "correct" ? parseValue(field.fieldType, input.value) : null;
-    if (correctedValue === undefined) return { kind: "invalid_value" } as const;
+    const corrected = input.action === "correct" ? readValue(field.fieldType, input.value) : null;
+    if (corrected === undefined) return { kind: "invalid_value" } as const;
     await tx.insert(reviews).values({
-      valueId, revision: revision + 1, action: input.action, correctedValue,
+      valueId, revision: revision + 1, action: input.action,
+      correctedValue: corrected?.value ?? null, currency: corrected?.currency ?? null,
       note: input.action === "correct" ? input.note || null : null,
     });
     const fields = await readFields(tx, current.id);

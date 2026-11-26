@@ -39,12 +39,13 @@ export type DocumentList = z.infer<typeof documentList>;
 
 const gap = z.object({ code: z.string(), reason: z.string() }).nullable();
 const review = z.object({
-  id: z.uuid(), revision: z.int(), action: z.enum(["approve", "correct"]), correctedValue: z.string().nullable(),
+  id: z.uuid(), revision: z.int(), action: z.enum(["approve", "correct"]), correctedValue: z.string().nullable(), currency: z.string().nullable(),
   note: z.string().nullable(), origin: z.enum(["human", "carried_over"]), sourceReviewId: z.uuid().nullable(),
   decidedAt: z.iso.datetime(),
 });
 const observation = z.object({
-  value: z.string().nullable(), effectiveValue: z.string().nullable(), quote: z.string().nullable(),
+  value: z.string().nullable(), currency: z.string().nullable(),
+  effectiveValue: z.string().nullable(), effectiveCurrency: z.string().nullable(), quote: z.string().nullable(),
   gap, review: review.nullable(),
 });
 export const field = observation.extend({

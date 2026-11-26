@@ -7,7 +7,7 @@ import { liveClaim } from "./runs.js";
 import { documents, documentVersions as versions, extractedValues, extractionRuns as runs, llmCalls, parsedText, reviews } from "./schema.js";
 
 export type Audit = typeof llmCalls.$inferInsert;
-type Field = Pick<typeof extractedValues.$inferInsert, "fieldKey" | "fieldType" | "value" | "quote" | "gapCode" | "gapReason">;
+type Field = Pick<typeof extractedValues.$inferInsert, "fieldKey" | "fieldType" | "value" | "currency" | "quote" | "gapCode" | "gapReason">;
 
 export async function extractionInput(versionId: string) {
   const [row] = await db.select({ documentId: documents.id, type: documents.type, bytes: versions.pdfBytes })
@@ -39,7 +39,7 @@ export function publish(documentId: string, versionId: string, rawText: string, 
     const latest = latestReview(extractedValues.id);
     const previous = baseline ? await tx.select({
       field: extractedValues, reviewId: latest.id, action: latest.action, correctedValue: latest.correctedValue,
-      note: latest.note, decidedAt: latest.decidedAt,
+      currency: latest.currency, note: latest.note, decidedAt: latest.decidedAt,
     }).from(extractedValues)
       .leftJoinLateral(latest, sql`true`).where(eq(extractedValues.versionId, baseline.id)) : [];
     const byKey = new Map(previous.map(row => [row.field.fieldKey, row]));
@@ -47,7 +47,7 @@ export function publish(documentId: string, versionId: string, rawText: string, 
     await tx.insert(parsedText).values({ versionId, rawText, parserBuild, normalizerVersion: "1" });
     const inserted = await tx.insert(extractedValues).values(fields.map(field => {
       const prior = byKey.get(field.fieldKey)?.field;
-      const change = compareField(prior, { value: field.value ?? null, quote: field.quote ?? null }, normalizedText);
+      const change = compareField(prior, { value: field.value ?? null, currency: field.currency ?? null, quote: field.quote ?? null }, normalizedText);
       return { ...field, runId: audit.runId, versionId, previousValueId: prior?.id,
         changeStatus: change.status, changeReason: change.reason };
     })).returning({ id: extractedValues.id, fieldKey: extractedValues.fieldKey, changeStatus: extractedValues.changeStatus });
@@ -55,7 +55,7 @@ export function publish(documentId: string, versionId: string, rawText: string, 
       const prior = byKey.get(field.fieldKey);
       if (field.changeStatus !== "unchanged" || !prior?.reviewId || !prior.action || !prior.decidedAt) return [];
       return [{ valueId: field.id, revision: 1, action: prior.action, correctedValue: prior.correctedValue,
-        note: prior.note, decidedAt: prior.decidedAt, sourceReviewId: prior.reviewId }];
+        currency: prior.currency, note: prior.note, decidedAt: prior.decidedAt, sourceReviewId: prior.reviewId }];
     });
     if (copies.length) await tx.insert(reviews).values(copies);
     await tx.insert(llmCalls).values(audit);

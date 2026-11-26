@@ -1,15 +1,15 @@
 "use client";
 
 import { reviewResult, type Field, type Review, type ReviewInput, type ReviewResult } from "@lomi/contracts";
-import { formatMoney } from "@lomi/core";
+import { presentMoney } from "@lomi/core";
 import { useActionState, useState } from "react";
 import { ApiError, sendApi } from "../lib/api";
 import { useLock } from "../lib/use-lock";
-import { correctionHint, formatReviewDate, groupMoney } from "../lib/format";
+import { correctionHint, formatReviewDate } from "../lib/format";
 
-function displayValue(type: Field["type"], value: string | null) {
+function displayValue(type: Field["type"], value: string | null, currency: string | null = null) {
   if (value === null) return "Missing";
-  if (type === "money") return /^\d+$/.test(value) ? `$${groupMoney(formatMoney(value))}` : value;
+  if (type === "money") return presentMoney(value, currency);
   if (type === "percent") return `${value}%`;
   return value;
 }
@@ -24,7 +24,7 @@ const changeReasons: Record<string, string> = {
 
 function Decision({ review, type, gap }: { review: Review; type: Field["type"]; gap: boolean }) {
   return <span>
-    {review.action === "correct" ? `Corrected to ${displayValue(type, review.correctedValue)}` :
+    {review.action === "correct" ? `Corrected to ${displayValue(type, review.correctedValue, review.currency)}` :
       gap ? "Confirmed missing" : "Approved"}
     {review.note && <> · {review.note}</>}
   </span>;
@@ -73,9 +73,8 @@ export function FieldCard({ field, readOnly, onReview, showNew = false }: {
   const label = field.field.replaceAll("_", " ");
   const mark = badge(field, showNew);
   const hint = correctionHint(field.type);
-  const moneyValue = field.effectiveValue && /^\d+$/.test(field.effectiveValue)
-    ? groupMoney(formatMoney(field.effectiveValue))
-    : field.effectiveValue ?? "";
+  const correctionValue = field.effectiveValue === null ? "" :
+    field.type === "money" ? presentMoney(field.effectiveValue, field.effectiveCurrency) : field.effectiveValue;
   return <article className={`field-card${field.bucket === "pending" ? " is-pending" : ""}${changed && field.bucket === "pending" ? " is-changed" : ""}`}>
     <header className="field-heading">
       <h2>{label}</h2>
@@ -84,8 +83,8 @@ export function FieldCard({ field, readOnly, onReview, showNew = false }: {
     <div className="field-grid">
       <div>
         <p className="label">Effective value</p>
-        <p className="value">{displayValue(field.type, field.effectiveValue)}</p>
-        {field.review?.action === "correct" && <p className="muted">Extracted {displayValue(field.type, field.value)}</p>}
+        <p className="value">{displayValue(field.type, field.effectiveValue, field.effectiveCurrency)}</p>
+        {field.review?.action === "correct" && <p className="muted">Extracted {displayValue(field.type, field.value, field.currency)}</p>}
         <p className="decision">{field.review
           ? <Decision review={field.review} type={field.type} gap={!!field.gap} />
           : "Pending review"}</p>
@@ -101,8 +100,8 @@ export function FieldCard({ field, readOnly, onReview, showNew = false }: {
       {changed && changeReasons[field.change.reason] && <p>{changeReasons[field.change.reason]}</p>}
       <div className="field-grid">
         <div>
-          <p>{displayValue(field.type, previous.effectiveValue)}</p>
-          {previous.review?.action === "correct" && <p className="muted">Extracted {displayValue(field.type, previous.value)}</p>}
+          <p>{displayValue(field.type, previous.effectiveValue, previous.effectiveCurrency)}</p>
+          {previous.review?.action === "correct" && <p className="muted">Extracted {displayValue(field.type, previous.value, previous.currency)}</p>}
           <p>{previous.review ? <Decision review={previous.review} type={field.type} gap={!!previous.gap} /> : "Never reviewed"}</p>
         </div>
         {previous.quote ? <blockquote>{previous.quote}</blockquote> : <p>{previous.gap?.reason}</p>}
@@ -114,8 +113,7 @@ export function FieldCard({ field, readOnly, onReview, showNew = false }: {
       {editing && <div className="correction-inputs" key={field.review?.revision ?? 0}>
         <label>Correction for {label}<input name="value" required disabled={busy}
           placeholder={hint.placeholder}
-          defaultValue={field.effectiveValue === null ? "" :
-            field.type === "money" ? moneyValue : field.effectiveValue} />
+          defaultValue={correctionValue} />
           {hint.help && <span className="hint">{hint.help}</span>}
         </label>
         <label>Note (optional)<input name="note" defaultValue={field.review?.note ?? ""} disabled={busy} /></label>

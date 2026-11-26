@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { formatMoney, ground, parseMoney } from "./evidence.js";
+import { formatMoney, ground, parseMoney, presentMoney, readMoney, readValue } from "./evidence.js";
 
 const invoice = `MERIDIAN OFFICE SUPPLIES LLC
 482 Commerce Way, Suite 210
@@ -172,20 +172,21 @@ test("money evidence rejects signs, currency words and unclear context", () => {
 });
 
 test("money evidence accepts a currency symbol or ISO code next to the amount", () => {
-  for (const [text, value, expected] of [
-    ["Total: JPY 5,230.29", "JPY 5,230.29", "523029 JPY"],
-    ["Total: €5,230.29", "€5,230.29", "523029 EUR"],
-    ["Total: EUR 5,230.29", "EUR 5,230.29", "523029 EUR"],
-    ["Total: 5,230.29 EUR", "5,230.29 EUR", "523029 EUR"],
-    ["Total: 5,230.29 €", "5,230.29 €", "523029 EUR"],
-    ["Fee: £50.00", "£50.00", "5000 GBP"],
-    ["Fee: ₹1,200", "₹1,200", "120000 INR"],
-    ["Fee: ¥500", "¥500", "50000 JPY"],
-    ["Fee: 50.00 CHF", "50.00 CHF", "5000 CHF"],
-    ["Fee: USD 50.00", "USD 50.00", "5000"],
-    ["Fee: 50.00", "50.00", "5000"],
+  for (const [text, value, cents, currency] of [
+    ["Total: JPY 5,230.29", "JPY 5,230.29", "523029", "JPY"],
+    ["Total: €5,230.29", "€5,230.29", "523029", "EUR"],
+    ["Total: EUR 5,230.29", "EUR 5,230.29", "523029", "EUR"],
+    ["Total: 5,230.29 EUR", "5,230.29 EUR", "523029", "EUR"],
+    ["Total: 5,230.29 €", "5,230.29 €", "523029", "EUR"],
+    ["Fee: £50.00", "£50.00", "5000", "GBP"],
+    ["Fee: ₹1,200", "₹1,200", "120000", "INR"],
+    ["Fee: ¥500", "¥500", "50000", "JPY"],
+    ["Fee: 50.00 CHF", "50.00 CHF", "5000", "CHF"],
+    ["Fee: USD 50.00", "USD 50.00", "5000", "USD"],
+    ["Fee: 50.00", "50.00", "5000", "USD"],
   ]) {
-    assert.equal(ground(text, "money", { value, quote: text, reason: null }).value, expected, text);
+    const result = ground(text, "money", { value, quote: text, reason: null });
+    assert.deepEqual([result.value, result.currency], [cents, currency], text);
   }
   assert.equal(ground("Total: JPY 5,230.29", "money", {
     value: "5,230.29", quote: "Total: JPY 5,230.29", reason: null,
@@ -231,14 +232,36 @@ test("money amounts may have 0, 1 or 2 decimals", () => {
   }).value, "12300");
 });
 
-test("cents format as decimals with their currency code and round-trip through the parser", () => {
+test("cents format as decimals and round-trip through the parser", () => {
   assert.equal(formatMoney("523029"), "5230.29");
   assert.equal(formatMoney("198500"), "1985.00");
   assert.equal(parseMoney(formatMoney("523029")), "523029");
   assert.equal(parseMoney(formatMoney("198500")), "198500");
   assert.equal(parseMoney("6126.45"), "612645");
   assert.equal(formatMoney("612645"), "6126.45");
-  assert.equal(formatMoney("523029 JPY"), "JPY 5230.29");
-  assert.equal(parseMoney(formatMoney("523029 JPY")), "523029 JPY");
-  for (const legacy of ["", "$50.00", "invalid", "-9999", "1985.00", "5000 XYZ"]) assert.equal(formatMoney(legacy), legacy);
+  for (const legacy of ["", "$50.00", "invalid", "-9999", "1985.00", "5000 JPY"]) assert.equal(formatMoney(legacy), legacy);
+});
+
+test("presented money keeps its currency through the parser", () => {
+  assert.equal(presentMoney("523029", "USD"), "$5,230.29");
+  assert.equal(presentMoney("523029", null), "$5,230.29");
+  assert.equal(presentMoney("50000", "JPY"), "¥500.00");
+  assert.equal(presentMoney("120000", "INR"), "₹1,200.00");
+  assert.equal(presentMoney("5000", "CHF"), "CHF 50.00");
+  assert.equal(presentMoney("not-cents", "EUR"), "not-cents");
+  for (const [cents, currency] of [["523029", "USD"], ["523029", "JPY"], ["5000", "EUR"], ["5000", "CHF"]] as const) {
+    assert.deepEqual(readMoney(presentMoney(cents, currency)), { value: cents, currency });
+  }
+});
+
+test("readValue returns the currency for money and null for other types", () => {
+  assert.deepEqual(readValue("money", "JPY 5,230.29"), { value: "523029", currency: "JPY" });
+  assert.deepEqual(readValue("money", "$50"), { value: "5000", currency: "USD" });
+  assert.deepEqual(readValue("date", "March 1, 2025"), { value: "2025-03-01", currency: null });
+  assert.equal(readValue("money", "50.00 pounds"), undefined);
+  const date = ground("Issue Date: 2025-09-14", "date", { value: "2025-09-14", quote: "Issue Date: 2025-09-14", reason: null });
+  assert.equal(date.currency, null);
+  assert.equal(ground("Total Due: $5,230.29", "money", {
+    value: "$5,230.29", quote: "Total Due: $5,230.29", reason: null,
+  }).currency, "USD");
 });

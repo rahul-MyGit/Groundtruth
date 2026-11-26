@@ -21,6 +21,8 @@ test("Test 5: both the canonical value and the bounded original passage must mat
   assert.equal(compareField(previous, { ...fresh, value: "2025-09-15" }, previous.quote).reason, "value_changed");
   assert.equal(compareField({ value: "ACME", quote: "ACME" }, { value: "Acme", quote: "Acme" }, "ACME Acme").reason,
     "value_changed");
+  const usd = { value: "523029", currency: "USD", quote: "Total: 523029" };
+  assert.equal(compareField(usd, { ...usd, currency: "JPY" }, usd.quote).reason, "value_changed");
 });
 
 test("Test 6: a gap on either side requires a new decision", () => {

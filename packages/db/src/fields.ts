@@ -14,7 +14,7 @@ export function latestReview(valueId: typeof extractedValues.id) {
 
 function reviewView(row: typeof reviews.$inferSelect): Review {
   return {
-    id: row.id, revision: row.revision, action: row.action, correctedValue: row.correctedValue,
+    id: row.id, revision: row.revision, action: row.action, correctedValue: row.correctedValue, currency: row.currency,
     note: row.note, origin: row.sourceReviewId ? "carried_over" : "human",
     sourceReviewId: row.sourceReviewId, decidedAt: row.decidedAt.toISOString(),
   };
@@ -22,7 +22,9 @@ function reviewView(row: typeof reviews.$inferSelect): Review {
 
 function observation(row: typeof extractedValues.$inferSelect, review: Review | null) {
   return {
-    value: row.value, effectiveValue: review?.correctedValue ?? row.value, quote: row.quote,
+    value: row.value, currency: row.currency,
+    effectiveValue: review?.correctedValue ?? row.value,
+    effectiveCurrency: review?.correctedValue ? review.currency : row.currency, quote: row.quote,
     gap: row.gapCode && row.gapReason ? { code: row.gapCode, reason: row.gapReason } : null, review,
   };
 }

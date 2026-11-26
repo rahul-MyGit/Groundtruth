@@ -75,7 +75,8 @@ for (const reviewed of [true, false]) {
       for (const field of v2.values as Field[]) {
         const prior = oldFields.get(field.field)!;
         assert.deepEqual(field.previous, {
-          version: 1, value: prior.value, effectiveValue: prior.effectiveValue, quote: prior.quote, gap: prior.gap, review: prior.review,
+          version: 1, value: prior.value, currency: prior.currency, effectiveValue: prior.effectiveValue,
+          effectiveCurrency: prior.effectiveCurrency, quote: prior.quote, gap: prior.gap, review: prior.review,
         });
         if (reviewed && field.change.status === "unchanged") {
           assert.deepEqual(field.review, { ...prior.review, id: field.review?.id, revision: 1,
@@ -132,9 +133,17 @@ test("gap decisions keep the machine observation and never authorize a revised f
       action: "correct", value: "September 14, 2025", note: "Verified by reviewer.",
     }).expect(200)).body;
     assert.equal(corrected.field.effectiveValue, "2025-09-14");
+    assert.equal(corrected.field.effectiveCurrency, null);
+    assert.equal(corrected.field.review.currency, null);
     assert.equal(corrected.field.value, null);
     assert.deepEqual(corrected.field.gap, issue.gap);
     assert.equal(corrected.progress.corrected, 1);
+    const amount = fields.find(f => f.field === "total_amount")!;
+    const euros = (await api.post(`/values/${amount.id}/review`).send({ action: "correct", value: "€6,126.45" }).expect(200)).body;
+    assert.equal(euros.field.currency, "USD");
+    assert.equal(euros.field.effectiveValue, "612645");
+    assert.equal(euros.field.effectiveCurrency, "EUR");
+    assert.deepEqual([euros.field.review.correctedValue, euros.field.review.currency], ["612645", "EUR"]);
     const number = fields.find(f => f.field === "invoice_number")!;
     const approved = (await api.post(`/values/${number.id}/review`).send({ action: "approve" }).expect(200)).body;
 

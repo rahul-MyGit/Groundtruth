@@ -35,6 +35,8 @@ test("an uploaded invoice publishes its verified number, dates, amount and audit
       total_amount: ["523029", invoice.total_amount.quote] };
     assert.deepEqual(Object.fromEntries(doc.values.map((f: { field: string; value: string; quote: string }) => [f.field, [f.value, f.quote]])),
       stored);
+    assert.deepEqual(Object.fromEntries(doc.values.map((f: { field: string; currency: string | null }) => [f.field, f.currency])),
+      { invoice_number: null, issue_date: null, due_date: null, vendor_name: null, total_amount: "USD" });
     assert.equal(doc.calls[0].runId, receipt.runId);
     assert.equal(doc.calls[0].attempt, 1);
     assert.equal(doc.calls[0].requestBody, undefined);

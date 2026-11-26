@@ -15,6 +15,13 @@
       "when": 1795709638629,
       "tag": "0001_drop_run_superseded",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795718948353,
+      "tag": "0002_money_currency",
+      "breakpoints": true
     }
   ]
 }
