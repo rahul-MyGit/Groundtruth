@@ -32,8 +32,6 @@ export const anthropic: Provider = async (_versionId, signal, request) => {
 };
 
 export function decode(body: unknown) {
-  const parsed = z.object({ parsed_output: fields.nullable().optional() }).safeParse(body);
-  if (parsed.success && parsed.data.parsed_output) return parsed.data.parsed_output;
   const block = z.object({ type: z.literal("text"), text: z.string() });
   const reply = z.object({ content: z.array(z.looseObject({ type: z.string() })) }).parse(body);
   const text = block.parse(reply.content.find(part => part.type === "text")).text;

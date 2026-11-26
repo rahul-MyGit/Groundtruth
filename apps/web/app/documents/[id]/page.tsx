@@ -1,4 +1,5 @@
 import { documentDetail } from "@lomi/contracts";
+import { formatMoney } from "@lomi/core";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 
@@ -16,7 +17,7 @@ export default async function DetailPage({ params }: { params: Promise<{ id: str
       <p>Version {doc.currentVersion} · {doc.status} {doc.error?.message}</p>
       {doc.values.map(f => <section key={f.field}>
         <h2>{f.field.replaceAll("_", " ")}</h2>
-        <p>{f.value ?? f.gap?.reason}</p>
+        <p>{f.type === "money" && f.value ? formatMoney(f.value) : (f.value ?? f.gap?.reason)}</p>
         {f.quote && <blockquote>{f.quote}</blockquote>}
       </section>)}
       {doc.calls.map(call => <details key={call.runId + call.attempt}>

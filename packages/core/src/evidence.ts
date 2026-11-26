@@ -37,11 +37,26 @@ function findBounded(haystack: string, needle: string, ignoreCase: boolean) {
   return undefined;
 }
 
-function parseMoney(text: string) {
+export function parseMoney(text: string) {
   const match = text.trim().match(/^\$?(\d{1,3}(?:,\d{3})*|\d+)(?:\.(\d{2}))?$/);
   if (!match) return undefined;
   const cents = BigInt(match[1].replaceAll(",", "")) * 100n + BigInt(match[2] ?? "00");
   return cents.toString();
+}
+
+export function formatMoney(cents: string) {
+  const amount = BigInt(cents);
+  const dollars = amount / 100n;
+  const remainder = amount % 100n;
+  return `${dollars}.${remainder.toString().padStart(2, "0")}`;
+}
+
+function moneyPrefixBlocked(quote: string, start: number) {
+  let i = start - 1;
+  if (i >= 0 && quote[i] === "$") i -= 1;
+  if (i < 0) return false;
+  const ch = quote[i];
+  return ch === "-" || ch === "(" || (/\p{Sc}/u.test(ch) && ch !== "$");
 }
 
 const months: Record<string, number> = {
@@ -84,6 +99,7 @@ function tokens(quote: string, parse: (text: string) => string | undefined) {
   const found = new Set<string>();
   for (let start = 0; start < quote.length; start++) {
     if (blocked(quote, start - 1, start)) continue;
+    if (parse === parseMoney && moneyPrefixBlocked(quote, start)) continue;
     for (let end = start + 1; end <= quote.length && end <= start + 32; end++) {
       if (blocked(quote, end, end - 1)) continue;
       const value = parse(quote.slice(start, end));

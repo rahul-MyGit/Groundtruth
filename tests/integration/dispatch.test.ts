@@ -91,9 +91,11 @@ test("Test 8: a stale writer cannot publish or fail a recovered run", async t =>
       await held;
       staleReplyReturned = true;
     }
-    return { status: 200, body: { stop_reason: "end_turn", parsed_output: {
-      invoice_number: attempt === 1 ? { value: null, quote: null, reason: "Invoice number missing" } : invoiceNumber,
-    } } };
+    return { status: 200, body: { stop_reason: "end_turn", content: [{
+      type: "text", text: JSON.stringify({
+        invoice_number: attempt === 1 ? { value: null, quote: null, reason: "Invoice number missing" } : invoiceNumber,
+      }),
+    }] } };
   });
 
   let published;

@@ -75,6 +75,16 @@ const rejectedReplies = [
     code: "refusal",
     body: { stop_reason: "refusal", content: [{ type: "text", text: "I cannot process this document." }] },
   },
+  {
+    name: "a missing stop_reason",
+    code: "provider_error",
+    body: { content: [{ type: "text", text: JSON.stringify(invoice) }] },
+  },
+  {
+    name: "an unknown stop_reason",
+    code: "provider_error",
+    body: { stop_reason: "not_a_stop_reason", content: [{ type: "text", text: JSON.stringify(invoice) }] },
+  },
 ];
 
 for (const { name, code, body } of rejectedReplies) {

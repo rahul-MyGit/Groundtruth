@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ground } from "./evidence.js";
+import { formatMoney, ground, parseMoney } from "./evidence.js";
 
 const invoice = `MERIDIAN OFFICE SUPPLIES LLC
 482 Commerce Way, Suite 210
@@ -139,4 +139,35 @@ test("money matching is exact to every decimal and uses no floating point", () =
   }
   const printed = ground(invoice, "money", { value: "$5,230.29", quote, reason: null });
   assert.equal(printed.value, "523029");
+});
+
+test("sign and currency are part of a money match", () => {
+  const cases = [
+    { value: "$50.00", quote: "-$50.00", text: "Credit: -$50.00" },
+    { value: "$50.00", quote: "($50.00)", text: "Credit: ($50.00)" },
+    { value: "5,230.29", quote: "€5,230.29", text: "Total: €5,230.29" },
+  ];
+  for (const field of cases) {
+    const result = ground(field.text, "money", { value: field.value, quote: field.quote, reason: null });
+    assert.equal(result.value, null, field.quote);
+    assert.equal(result.gapCode, "value_not_in_evidence", field.quote);
+  }
+  const supported = ground("Fee: $50.00", "money", {
+    value: "$50.00", quote: "Fee: $50.00", reason: null,
+  });
+  assert.equal(supported.value, "5000");
+  const currency = ground("Total: €5,230.29", "money", {
+    value: "€5,230.29", quote: "Total: €5,230.29", reason: null,
+  });
+  assert.equal(currency.value, null);
+  assert.equal(currency.gapCode, "invalid_value");
+});
+
+test("cents format as decimal dollars and round-trip through the parser", () => {
+  assert.equal(formatMoney("523029"), "5230.29");
+  assert.equal(formatMoney("198500"), "1985.00");
+  assert.equal(parseMoney(formatMoney("523029")), "523029");
+  assert.equal(parseMoney(formatMoney("198500")), "198500");
+  assert.equal(parseMoney("6126.45"), "612645");
+  assert.equal(formatMoney("612645"), "6126.45");
 });
