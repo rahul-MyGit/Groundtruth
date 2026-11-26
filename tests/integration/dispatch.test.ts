@@ -70,6 +70,59 @@ test("Test 7: a blocked extraction and a Redis outage do not block uploads or st
   }
 });
 
+test("Test 8: a stale writer cannot publish or fail a recovered run", async t => {
+  const { upload, detail } = await workspace(t);
+  const { documentId, versionId, runId } = (await upload("invoice", "invoice-001.pdf")).body;
+  process.env.LEASE_SECONDS = "2";
+  process.env.HEARTBEAT_MS = "10000";
+  process.env.WORKER_CONCURRENCY = "2";
+
+  const quote = "Invoice Number: INV-2025-0847";
+  const invoiceNumber = { value: "INV-2025-0847", quote, reason: null };
+  const errors = t.mock.method(console, "error", () => {});
+  let claims = 0;
+  let staleReplyReturned = false;
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const close = startWorker(async () => {
+    const attempt = ++claims;
+    if (attempt === 1) {
+      // Simulate a provider that still replies after the worker loses its lease.
+      await held;
+      staleReplyReturned = true;
+    }
+    return { status: 200, body: { stop_reason: "end_turn", parsed_output: {
+      invoice_number: attempt === 1 ? { value: null, quote: null, reason: "Invoice number missing" } : invoiceNumber,
+    } } };
+  });
+
+  let published;
+  try {
+    await until(async () => claims >= 1);
+    // The short lease is already on claim 1. Give the recovered claim a full lease.
+    process.env.LEASE_SECONDS = "30";
+    await until(async () => (await detail(documentId)).status === "extracted");
+    published = await detail(documentId);
+    assert.equal(claims, 2);
+    assert.equal(published.calls.length, 1);
+    assert.equal(published.calls[0].attempt, 2);
+    const number = published.values.find((field: { field: string }) => field.field === "invoice_number");
+    assert.ok(number);
+    assert.equal(number.value, invoiceNumber.value);
+    assert.equal(number.quote, quote);
+  } finally {
+    release();
+    await close();
+  }
+
+  assert.ok(staleReplyReturned);
+  assert.deepEqual(errors.mock.calls.map(call => call.arguments), []);
+  assert.equal(await failRun(runId, 1, "provider_error", "Late provider failure"), false);
+  assert.deepEqual(await detail(documentId), published);
+  const runs = await db.$client.query("select id, attempt, status from extraction_runs where version_id = $1", [versionId]);
+  assert.deepEqual(runs.rows, [{ id: runId, attempt: 2, status: "succeeded" }]);
+});
+
 test("expired claims are redispatched and the third loss becomes a visible failure", async t => {
   const { upload, detail } = await workspace(t);
   const receipt = (await upload("invoice", "invoice-001.pdf")).body;
