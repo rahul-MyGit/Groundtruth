@@ -32,7 +32,7 @@ function Decision({ review, type, gap }: { review: Review; type: Field["type"]; 
 
 function badge(field: Field, showNew: boolean) {
   const previous = field.previous;
-  if (field.bucket === "carriedOver") return { kind: "carried", text: `Carried over from v${previous?.version}` };
+  if (field.bucket === "carriedOver") return { kind: "carried", text: previous ? `Carried over from v${previous.version}` : "Carried over" };
   if (field.change.status === "changed" && previous) return { kind: "changed", text: `Changed since v${previous.version}` };
   if (showNew && field.change.status === "new" && field.bucket === "pending") return { kind: "new", text: "New" };
   if (field.change.status === "unchanged" && !field.review) return { kind: "muted", text: "Unchanged, never reviewed" };
@@ -43,6 +43,7 @@ export function FieldCard({ field, readOnly, onReview, showNew = false }: {
   field: Field; readOnly: boolean; onReview?: (result?: ReviewResult) => Promise<void>; showNew?: boolean;
 }) {
   const [editing, setEditing] = useState(false);
+  const [showError, setShowError] = useState(false);
   const { pending: locked, release, guardSubmit } = useLock();
   const [message, save, saving] = useActionState(async (_message: string, form: FormData) => {
     const expectedRevision = field.review?.revision ?? 0;
@@ -51,11 +52,13 @@ export function FieldCard({ field, readOnly, onReview, showNew = false }: {
       : { action: "approve", expectedRevision };
     try {
       const result = reviewResult.parse(await sendApi(`/values/${field.id}/review`, decision));
-      setEditing(false);
       await onReview?.(result);
+      setEditing(false);
+      setShowError(false);
       return "";
     } catch (error) {
       await onReview?.();
+      setShowError(true);
       return error instanceof ApiError ? error.message : "Could not confirm the review. Check the latest decision.";
     } finally {
       release();
@@ -118,20 +121,20 @@ export function FieldCard({ field, readOnly, onReview, showNew = false }: {
         <label>Note (optional)<input name="note" defaultValue={field.review?.note ?? ""} disabled={busy} /></label>
       </div>}
       <button disabled={busy}>{busy ? pendingLabel : editing ? "Save correction" : field.gap ? "Confirm missing" : "Approve"}</button>
-      {editing && <button type="button" className="secondary" disabled={busy} onClick={() => setEditing(false)}>Cancel</button>}
+      {editing && <button type="button" className="secondary" disabled={busy} onClick={() => { setEditing(false); setShowError(false); }}>Cancel</button>}
       {!editing && <button type="button" className="secondary" disabled={busy} onClick={() => setEditing(true)}>Correct</button>}
     </form>}
     {!readOnly && field.review && !editing && <div className="actions">
       <button type="button" className="secondary" onClick={() => setEditing(true)}>Correct</button>
     </div>}
-    {message && <p role="alert">{message}</p>}
+    {message && showError && <p role="alert">{message}</p>}
 
     {field.reviews.length > 0 && <details>
       <summary>Review history ({field.reviews.length})</summary>
       <ol>{field.reviews.map(review => <li key={review.id}>
         <Decision review={review} type={field.type} gap={!!field.gap} />
         {review.origin === "carried_over" && " · Carried over"}
-        {" · "}<time dateTime={review.decidedAt} suppressHydrationWarning>{formatReviewDate(review.decidedAt)}</time>
+        {" · "}<time dateTime={review.decidedAt}>{formatReviewDate(review.decidedAt)}</time>
       </li>)}</ol>
     </details>}
   </article>;

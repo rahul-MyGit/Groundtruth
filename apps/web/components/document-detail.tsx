@@ -48,18 +48,26 @@ function historyNote(isCurrent: boolean, status: string) {
   return " · Previous version";
 }
 
+const callLabels: Record<string, string> = {
+  id: "ID", runId: "Run ID", attempt: "Attempt", model: "Model", outcome: "Outcome",
+  httpStatus: "HTTP status", providerRequestId: "Provider request ID", promptVersion: "Prompt version",
+  provider: "Provider", startedAt: "Started", finishedAt: "Finished", usage: "Usage",
+};
+
 function callFields(call: Detail["calls"][number]) {
   const known = ["runId", "attempt", "model", "outcome", "httpStatus", "providerRequestId", "promptVersion",
     "provider", "startedAt", "finishedAt", "usage", "id"] as const;
   const rows: [string, string][] = [];
+  const seen = new Set<string>();
   for (const key of known) {
     const value = call[key];
     if (value === undefined || value === null || value === "") continue;
-    rows.push([key, typeof value === "string" ? value : JSON.stringify(value, null, 2)]);
+    seen.add(key);
+    rows.push([callLabels[key] ?? key, typeof value === "string" ? value : JSON.stringify(value, null, 2)]);
   }
   for (const [key, value] of Object.entries(call)) {
-    if ((known as readonly string[]).includes(key) || value === undefined || value === null) continue;
-    rows.push([key, typeof value === "string" ? value : JSON.stringify(value, null, 2)]);
+    if (seen.has(key) || value === undefined || value === null) continue;
+    rows.push([callLabels[key] ?? key, typeof value === "string" ? value : JSON.stringify(value, null, 2)]);
   }
   return rows;
 }
@@ -111,6 +119,7 @@ export function DocumentDetail({ initial, requestedVersion }: { initial: Detail;
     {doc.isCurrent && doc.status !== "extracted" && doc.lastExtractedVersion !== null &&
       <LastExtracted key={doc.lastExtractedVersion} id={id} version={doc.lastExtractedVersion} />}
     {showFields ? <Fields values={doc.values} readOnly={!doc.isCurrent} onReview={onReview} showNew={doc.baselineVersion !== null} /> :
+      doc.status === "failed" ? <p className="empty">Extraction failed.{doc.isCurrent ? " Use Retry to try again." : ""}</p> :
       doc.status !== "extracted" && <p className="empty">Values will appear here after extraction finishes.</p>}
 
     <details className="history">

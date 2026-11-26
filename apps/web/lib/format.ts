@@ -8,7 +8,7 @@ export function statusLabel(status: string) {
 
 export function versionHeadline(version: number, status: string, errorMessage?: string | null) {
   if (status === "queued") return `v${version} is waiting`;
-  if (status === "extracting") return `v${version} is extracting`;
+  if (status === "extracting") return `v${version} is working`;
   if (status === "failed") return `v${version} failed${errorMessage ? `: ${errorMessage}` : ""}`;
   return `v${version} extracted`;
 }
@@ -22,7 +22,7 @@ export function groupMoney(amount: string) {
 export function formatReviewDate(iso: string) {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso.slice(0, 10);
-  return date.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+  return date.toLocaleDateString("en-GB", { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" });
 }
 
 export function correctionHint(type: string) {
