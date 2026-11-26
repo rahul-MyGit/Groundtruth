@@ -10,7 +10,7 @@
       "dependsOn": ["^build"],
       "cache": false,
       "persistent": true,
-      "passThroughEnv": ["DATABASE_URL", "REDIS_URL"]
+      "passThroughEnv": ["DATABASE_URL", "REDIS_URL", "WORKER_CONCURRENCY"]
     },
     "test": { "dependsOn": ["^build"], "cache": false, "passThroughEnv": ["DATABASE_URL"] },
     "typecheck": { "dependsOn": ["^build"] },

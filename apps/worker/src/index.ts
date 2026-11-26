@@ -1,8 +1,13 @@
-import { Redis } from "ioredis";
+import { db } from "@lomi/db";
+import { startWorker } from "./reconcile.js";
 
-const redis = new Redis(process.env.REDIS_URL ?? "redis://localhost:6379");
+const close = startWorker(async () => {
+  throw new Error("The extraction provider is not implemented yet.");
+});
 
-redis.on("ready", () => console.log("Worker connected to Redis."));
-redis.on("error", () => console.error("Worker lost its Redis connection."));
-process.once("SIGTERM", () => redis.disconnect());
-process.once("SIGINT", () => redis.disconnect());
+async function shutdown() {
+  await close();
+  await db.$client.end();
+}
+process.once("SIGTERM", shutdown);
+process.once("SIGINT", shutdown);

@@ -129,5 +129,5 @@ What to include:
 
 Double-check every link you submit resolves for someone who isn't you.
 
-`pnpm seed` is a DEV-ONLY helper that uses `DATABASE_URL` (default `lomi`) and will be removed before submission (L12).
+`docker compose up` runs migrations and then seeds version 1 of each fixture PDF through the normal upload ingestion path. This creates queued runs that the worker extracts with the real LLM; no extracted data is ever inserted directly.
 Automated tests run only via `apps/api/test.sh`.
