@@ -32,6 +32,15 @@ test("Test 5: both the canonical value and the bounded original passage must mat
   assert.equal(compareField(usd, { ...usd, currency: "JPY" }, usd.quote).reason, "value_changed");
 });
 
+test("whitespace-normalized quotes still count as unchanged evidence", () => {
+  const spaced = { value: "2025-09-14", quote: "Issue  Date:\u00a02025-09-14" };
+  const text = normalize("Issue Date: 2025-09-14");
+  assert.deepEqual(compareField(spaced, previous, text), {
+    status: "unchanged",
+    reason: "evidence_and_value_unchanged",
+  });
+});
+
 test("Test 6: a gap on either side requires a new decision", () => {
   assert.equal(compareField(undefined, gap, "").reason, "no_baseline");
   assert.equal(compareField(gap, gap, "").reason, "gap_on_either_side");

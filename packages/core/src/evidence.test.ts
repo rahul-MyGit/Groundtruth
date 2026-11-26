@@ -4,6 +4,7 @@ import {
   formatMoney,
   validateEvidence,
   parseMoney,
+  parseValue,
   presentMoney,
   readMoney,
   readValue,
@@ -337,6 +338,82 @@ test("presented money keeps its currency through the parser", () => {
   ] as const) {
     assert.deepEqual(readMoney(presentMoney(cents, currency)), { value: cents, currency });
   }
+});
+
+test("provider omissions become gaps with the model reason when available", () => {
+  assert.deepEqual(validateEvidence(invoice, "string", undefined), {
+    value: null,
+    currency: null,
+    quote: null,
+    gapCode: "missing_from_response",
+    gapReason: "Provider omitted this field.",
+  });
+  assert.deepEqual(
+    validateEvidence(invoice, "string", {
+      value: " ",
+      quote: null,
+      reason: "Vendor block was unreadable.",
+    }),
+    {
+      value: null,
+      currency: null,
+      quote: null,
+      gapCode: "not_found",
+      gapReason: "Vendor block was unreadable.",
+    },
+  );
+  assert.deepEqual(
+    validateEvidence(invoice, "money", {
+      value: "$5,230.29",
+      quote: "   ",
+      reason: null,
+    }),
+    {
+      value: null,
+      currency: null,
+      quote: null,
+      gapCode: "evidence_missing",
+      gapReason: "No source passage supplied.",
+    },
+  );
+});
+
+test("normalization matches curly quotes and unicode dashes in the PDF", () => {
+  const source = `Invoice Number: INV-2025-0847
+Total Due: \u201c$5,230.29\u201d`;
+  const result = validateEvidence(source, "money", {
+    value: "$5,230.29",
+    quote: '"$5,230.29"',
+    reason: null,
+  });
+  assert.equal(result.gapCode, null);
+  assert.equal(result.value, "523029");
+});
+
+test("written numbers and impossible dates stay gaps", () => {
+  const quote = "twenty-four (24) months";
+  assert.equal(parseValue("number", "twenty-four (24)"), undefined);
+  assert.equal(parseValue("date", "2025-02-30"), undefined);
+  assert.deepEqual(
+    validateEvidence(quote, "number", { value: "twenty-four (24)", quote, reason: null }),
+    {
+      value: null,
+      currency: null,
+      quote: null,
+      gapCode: "invalid_value",
+      gapReason: "Typed value could not be parsed.",
+    },
+  );
+});
+
+test("a quote in the document cannot support a different value", () => {
+  const result = validateEvidence(invoice, "money", {
+    value: "$5,230.28",
+    quote: invoiceFields.total_amount.quote,
+    reason: null,
+  });
+  assert.equal(result.gapCode, "value_not_in_evidence");
+  assert.equal(result.value, null);
 });
 
 test("readValue returns the currency for money and null for other types", () => {

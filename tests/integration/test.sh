@@ -9,4 +9,4 @@ export DATABASE_URL
 pnpm -w migrate
 # Tests in each file share one database, so run them one at a time.
 PATH="$(cd ../.. && pwd)/node_modules/.bin:$PATH"
-tsx --test --test-concurrency=1 dispatch.test.ts extraction.test.ts history.test.ts reviews.test.ts
+tsx --test --test-concurrency=1 dispatch.test.ts edge-cases.test.ts extraction.test.ts history.test.ts reviews.test.ts
