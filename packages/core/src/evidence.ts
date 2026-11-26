@@ -5,14 +5,91 @@ function normalize(text: string) {
 
 const gap = (gapCode: string, gapReason: string) => ({ value: null, quote: null, gapCode, gapReason });
 
-export function ground(text: string, _type: string, field?: { value: string | null; quote: string | null; reason: string | null }) {
+function isLetterOrDigit(ch: string | undefined) {
+  return !!ch && /[\p{L}\p{N}]/u.test(ch);
+}
+
+function isDigit(ch: string | undefined) {
+  return !!ch && /\p{N}/u.test(ch);
+}
+
+function blocked(text: string, outside: number, inside: number) {
+  const ch = text[outside];
+  if (ch === undefined) return false;
+  if (isLetterOrDigit(ch)) return true;
+  const neighbor = text[inside];
+  const far = text[outside + (outside > inside ? 1 : -1)];
+  if ((ch === "." || ch === ",") && isDigit(text[outside + 1])) return true;
+  if (ch === "-" && (isLetterOrDigit(neighbor) || isLetterOrDigit(far))) return true;
+  return false;
+}
+
+function findBounded(haystack: string, needle: string, ignoreCase: boolean) {
+  if (!needle) return undefined;
+  const pattern = new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), ignoreCase ? "igu" : "gu");
+  let match;
+  while ((match = pattern.exec(haystack))) {
+    const start = match.index;
+    const end = start + match[0].length;
+    if (!blocked(haystack, start - 1, start) && !blocked(haystack, end, end - 1)) return match[0];
+    if (match[0].length === 0) pattern.lastIndex += 1;
+  }
+  return undefined;
+}
+
+function parseMoney(text: string) {
+  const match = text.trim().match(/^\$?(\d{1,3}(?:,\d{3})*|\d+)(?:\.(\d{2}))?$/);
+  if (!match) return undefined;
+  const cents = BigInt(match[1].replaceAll(",", "")) * 100n + BigInt(match[2] ?? "00");
+  return `${cents / 100n}.${(cents % 100n).toString().padStart(2, "0")}`;
+}
+
+const months: Record<string, number> = {
+  january: 1, february: 2, march: 3, april: 4, may: 5, june: 6,
+  july: 7, august: 8, september: 9, october: 10, november: 11, december: 12,
+};
+
+function parseDate(text: string) {
+  const iso = text.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (iso) return calendar(Number(iso[1]), Number(iso[2]), Number(iso[3]));
+  const english = text.trim().match(/^([A-Za-z]+) (\d{1,2}), (\d{4})$/);
+  if (!english) return undefined;
+  const month = months[english[1].toLowerCase()];
+  return month ? calendar(Number(english[3]), month, Number(english[2])) : undefined;
+}
+
+function calendar(year: number, month: number, day: number) {
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return undefined;
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+function tokens(quote: string, parse: (text: string) => string | undefined) {
+  const found = new Set<string>();
+  for (let start = 0; start < quote.length; start++) {
+    for (let end = start + 1; end <= quote.length; end++) {
+      if (blocked(quote, start - 1, start) || blocked(quote, end, end - 1)) continue;
+      const value = parse(quote.slice(start, end));
+      if (value) found.add(value);
+    }
+  }
+  return found;
+}
+
+export function ground(text: string, type: string, field?: { value: string | null; quote: string | null; reason: string | null }) {
   if (!field) return gap("missing_from_response", "Provider omitted this field.");
   if (!field.value?.trim()) return gap("not_found", field.reason?.trim() || "No value found.");
   const quote = normalize(field.quote ?? "");
   if (!quote) return gap("evidence_missing", "No source passage supplied.");
-  if (!normalize(text).includes(quote)) return gap("evidence_not_found", "Passage absent from this version.");
-  const literal = normalize(field.value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const match = quote.match(new RegExp(`(?<![\\p{L}\\p{N}])${literal}(?![\\p{L}\\p{N}])`, "iu"));
-  if (!match) return gap("value_not_in_evidence", "Value absent from its passage.");
-  return { value: match[0], quote, gapCode: null, gapReason: null };
+  if (!findBounded(normalize(text), quote, false)) return gap("evidence_not_found", "Passage absent from this version.");
+  if (type === "money" || type === "date") {
+    const parse = type === "money" ? parseMoney : parseDate;
+    const expected = parse(normalize(field.value));
+    if (!expected) return gap("invalid_value", "Typed value could not be parsed.");
+    if (!tokens(quote, parse).has(expected)) return gap("value_not_in_evidence", "Value absent from its passage.");
+    return { value: expected, quote, gapCode: null, gapReason: null };
+  }
+  const value = findBounded(quote, normalize(field.value), true);
+  if (!value) return gap("value_not_in_evidence", "Value absent from its passage.");
+  return { value, quote, gapCode: null, gapReason: null };
 }
