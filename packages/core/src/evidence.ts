@@ -43,9 +43,9 @@ export function findBounded(text: string, phrase: string, ignoreCase: boolean) {
 }
 
 export function parseMoney(text: string) {
-  const match = text.trim().match(/^\$?(\d{1,3}(?:,\d{3})*|\d+)(?:\.(\d{2}))?$/);
+  const match = text.trim().match(/^\$?(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?$/);
   if (!match) return undefined;
-  const cents = BigInt(match[1].replaceAll(",", "")) * 100n + BigInt(match[2] ?? "00");
+  const cents = BigInt(match[1].replaceAll(",", "")) * 100n + BigInt((match[2] ?? "").padEnd(2, "0"));
   return cents.toString();
 }
 
@@ -57,45 +57,37 @@ export function formatMoney(cents: string) {
   return `${dollars}.${remainder.toString().padStart(2, "0")}`;
 }
 
-// An amount can stand alone, follow a recognized billing label or rental phrase,
-// and end with an allowed rental unit, clause ending, or punctuation.
-const billingLabel = "(?:total(?: due| amount)?|subtotal|amount(?: due)?|fee|balance(?: due)?|rent|monthly rent|security deposit|deposit|charge|price|cost): ?";
-const rentalPhrase = "(?:monthly rent of|rent of|(?:deposit with landlord )?(?:the )?sum of|" +
-  "(?:rent\\. )?tenant shall pay landlord monthly rent of|average asking rent(?: for a one-bedroom unit)? reached) ";
-const moneyPassage = new RegExp(
-  `^(${billingLabel}|${rentalPhrase})?(\\$?\\d+(?:,\\d+)*(?:\\.\\d{2})?)(?: per month| as a security deposit|, due on)?[.,;]?$`,
-  "i",
-);
+// A money token is an optional "$", digits with optional thousands commas, and up to two decimals.
+function moneyTokens(text: string) {
+  return text.matchAll(/\$?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?/g);
+}
 
-function moneyInPassage(passage: string) {
-  const match = moneyPassage.exec(passage);
-  if (!match) return undefined;
-  const value = parseMoney(match[2]);
-  return value === undefined ? undefined : { value, start: match[1]?.length ?? 0 };
+function hasOtherCurrency(text: string) {
+  if (/[A-Za-z]\$/.test(text)) return true;
+  const rest = text.replace(/\$?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?/g, " ");
+  if (/[$\p{Sc}]/u.test(rest)) return true;
+  return /\b(?:eur|euros?|usd|gbp|inr|cad|rs|cr|dr)\b/i.test(rest);
+}
+
+function signedAt(text: string, start: number, end: number) {
+  const prev = text.slice(0, start).trimEnd().at(-1);
+  const next = text.slice(end).trimStart()[0];
+  return prev === "-" || prev === "+" || prev === "(" || next === "-" || next === ")";
 }
 
 function quoteSupportsMoney(text: string, quote: string, expected: string) {
-  const quotedAmount = moneyInPassage(quote);
-  if (quotedAmount?.value !== expected) return false;
-
-  // Keep lines for context while matching the quote against the same normalized text.
-  const passages = normalizeWhitespace(text, true).replace(/(?<=\d\.) /g, "\n");
-  const source = passages.replaceAll("\n", " ");
+  if (hasOtherCurrency(quote) || hasOtherCurrency(text)) return false;
+  const source = normalize(text);
   for (const match of boundedMatches(source, quote, false)) {
-    const quoteEnd = match.index + quote.length;
-    let start = passages.lastIndexOf("\n", match.index - 1) + 1;
-    const nextLine = passages.indexOf("\n", quoteEnd);
-    const end = nextLine === -1 ? source.length : nextLine;
-
-    // A bare amount at the start of a new line can continue a label on the previous line.
-    const amountStart = match.index + quotedAmount.start;
-    if (start === amountStart && start > 0) {
-      const previousLine = passages.lastIndexOf("\n", start - 2) + 1;
-      if (!/\d\.$/.test(source.slice(previousLine, start - 1))) start = previousLine;
+    const from = match.index;
+    const slice = source.slice(from, from + quote.length);
+    for (const token of moneyTokens(slice)) {
+      const start = from + token.index;
+      const end = start + token[0].length;
+      if (blocked(source, start - 1, start) || blocked(source, end, end - 1)) continue;
+      if (signedAt(source, start, end)) continue;
+      if (parseMoney(token[0]) === expected) return true;
     }
-
-    const printedAmount = moneyInPassage(source.slice(start, end));
-    if (printedAmount?.value === expected && start + printedAmount.start === amountStart) return true;
   }
   return false;
 }

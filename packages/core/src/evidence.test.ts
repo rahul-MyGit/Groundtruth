@@ -135,7 +135,7 @@ test("money matching is exact to every decimal and uses no floating point", () =
   for (const value of ["5230.3", "5230.290", "5230.28"]) {
     const result = ground(invoice, "money", { value, quote, reason: null });
     assert.equal(result.value, null, value);
-    assert.equal(result.gapCode, value === "5230.28" ? "value_not_in_evidence" : "invalid_value", value);
+    assert.equal(result.gapCode, value === "5230.290" ? "invalid_value" : "value_not_in_evidence", value);
   }
   const printed = ground(invoice, "money", { value: "$5,230.29", quote, reason: null });
   assert.equal(printed.value, "523029");
@@ -184,6 +184,19 @@ test("money evidence accepts bare and dollar-prefixed amounts in allowed passage
   ]) {
     assert.equal(ground(text, "money", { value: "50.00", quote, reason: null }).value, "5000", text);
   }
+});
+
+test("money amounts may have 0, 1 or 2 decimals", () => {
+  assert.equal(parseMoney("$1212.2"), "121220");
+  assert.equal(parseMoney("$123"), "12300");
+  assert.equal(parseMoney("$1,985"), "198500");
+  assert.equal(parseMoney("$5,230.29"), "523029");
+  assert.equal(ground("Total: $1212.2", "money", {
+    value: "$1212.2", quote: "Total: $1212.2", reason: null,
+  }).value, "121220");
+  assert.equal(ground("Total: $123", "money", {
+    value: "$123", quote: "Total: $123", reason: null,
+  }).value, "12300");
 });
 
 test("cents format as decimal dollars and round-trip through the parser", () => {
