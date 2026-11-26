@@ -65,11 +65,10 @@ export async function processRun(data: unknown, provider: Provider | undefined, 
       throw error;
     }
   } catch (error) {
-    const message = redact(error instanceof Error && error.message.trim() ? error.message : "Extraction failed.");
-    if (audit && !audit.finishedAt) {
-      audit.finishedAt = new Date();
-      console.error(JSON.stringify({ runId, attempt, error: message }));
-    }
+    const cause = redact(error instanceof Error && error.message.trim() ? error.message : "Extraction failed.");
+    if (audit && !audit.finishedAt) audit.finishedAt = new Date();
+    const message = code === "publish_error" ? "Publication failed." : cause;
+    console.error(JSON.stringify({ runId, attempt, error: message, cause }));
     await failRun(runId, attempt, code, message, audit);
   } finally {
     clearInterval(timer);

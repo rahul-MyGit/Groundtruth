@@ -66,10 +66,10 @@ export const extractionRuns = pgTable("extraction_runs", {
 }, (t) => [
   unique().on(t.versionId, t.runNo),
   check("run_number_positive", sql`${t.runNo} > 0`),
-  check("run_status", sql`${t.status} in ('pending', 'processing', 'succeeded', 'failed', 'superseded')`),
+  check("run_status", sql`${t.status} in ('pending', 'processing', 'succeeded', 'failed')`),
   check("run_attempt_budget", sql`${t.attempt} between 0 and 3 and (${t.status} <> 'pending' or ${t.attempt} < 3)`),
   check("run_lease", sql`(${t.status} = 'processing') = (${t.leaseUntil} is not null)`),
-  check("run_finished", sql`(${t.status} in ('succeeded', 'failed', 'superseded')) = (${t.finishedAt} is not null)`),
+  check("run_finished", sql`(${t.status} in ('succeeded', 'failed')) = (${t.finishedAt} is not null)`),
   check("run_failure_reason", sql`${t.status} <> 'failed' or
     (coalesce(${t.errorCode}, '') ~ '[^[:space:]]' and coalesce(${t.errorMessage}, '') ~ '[^[:space:]]')`),
   uniqueIndex("runs_one_active_idx").on(t.versionId).where(sql`${t.status} in ('pending', 'processing')`),
