@@ -24,14 +24,14 @@ function blocked(text: string, outside: number, inside: number) {
   return false;
 }
 
-export function findBounded(haystack: string, needle: string, ignoreCase: boolean) {
+export function findBounded(haystack: string, needle: string, ignoreCase: boolean, accept?: (start: number) => boolean) {
   if (!needle) return undefined;
   const pattern = new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), ignoreCase ? "igu" : "gu");
   let match;
   while ((match = pattern.exec(haystack))) {
     const start = match.index;
     const end = start + match[0].length;
-    if (!blocked(haystack, start - 1, start) && !blocked(haystack, end, end - 1)) return match[0];
+    if (!blocked(haystack, start - 1, start) && !blocked(haystack, end, end - 1) && (!accept || accept(start))) return match[0];
     if (match[0].length === 0) pattern.lastIndex += 1;
   }
   return undefined;
@@ -52,12 +52,17 @@ export function formatMoney(cents: string) {
   return `${dollars}.${remainder.toString().padStart(2, "0")}`;
 }
 
-function moneyPrefixBlocked(quote: string, start: number) {
-  let i = start - 1;
-  if (i >= 0 && quote[i] === "$") i -= 1;
-  if (i < 0) return false;
-  const ch = quote[i];
-  return ch === "-" || ch === "(" || (/\p{Sc}/u.test(ch) && ch !== "$");
+const currencyCodes = new Set(Intl.supportedValuesOf("currency"));
+
+function hasPlainMoneyContext(text: string, start: number, end: number) {
+  // Only a bare number or a number beginning with $ can be the amount.
+  // Check the surrounding source too, since a shorter quote could drop a sign or currency.
+  const before = text.slice(Math.max(0, start - 5), start).trimEnd();
+  const after = text.slice(end, end + 5).trimStart();
+  if (/[-+(\p{Sc}]$/u.test(before) || /^[-+)\p{Sc}]/u.test(after)) return false;
+  const prefix = before.match(/(?:^|[^\p{L}])([A-Z]{3})$/u)?.[1];
+  const suffix = after.match(/^([A-Z]{2,3})(?!\p{L})/u)?.[1];
+  return !currencyCodes.has(prefix ?? "") && !currencyCodes.has(suffix ?? "") && suffix !== "CR" && suffix !== "DR";
 }
 
 const months: Record<string, number> = {
@@ -96,18 +101,20 @@ const parsers: Record<string, (text: string) => string | undefined> = {
   money: parseMoney, date: parseDate, number: parseNumber, percent: parsePercent,
 };
 
-function tokens(quote: string, parse: (text: string) => string | undefined) {
-  const found = new Set<string>();
+function containsTypedValue(
+  quote: string,
+  parse: (text: string) => string | undefined,
+  expected: string,
+  accept?: (start: number, end: number) => boolean,
+) {
   for (let start = 0; start < quote.length; start++) {
     if (blocked(quote, start - 1, start)) continue;
-    if (parse === parseMoney && moneyPrefixBlocked(quote, start)) continue;
     for (let end = start + 1; end <= quote.length && end <= start + 32; end++) {
       if (blocked(quote, end, end - 1)) continue;
-      const value = parse(quote.slice(start, end));
-      if (value) found.add(value);
+      if (parse(quote.slice(start, end)) === expected && (!accept || accept(start, end))) return true;
     }
   }
-  return found;
+  return false;
 }
 
 export function parseValue(type: string, text: string) {
@@ -121,12 +128,17 @@ export function ground(text: string, type: string, field?: { value: string | nul
   if (!field.value?.trim()) return gap("not_found", field.reason?.trim() || "No value found.");
   const quote = normalize(field.quote ?? "");
   if (!quote) return gap("evidence_missing", "No source passage supplied.");
-  if (!findBounded(normalize(text), quote, false)) return gap("evidence_not_found", "Passage absent from this version.");
+  const source = normalize(text);
+  if (!findBounded(source, quote, false)) return gap("evidence_not_found", "Passage absent from this version.");
   const parse = parsers[type];
   if (parse) {
     const expected = parseValue(type, field.value);
     if (!expected) return gap("invalid_value", "Typed value could not be parsed.");
-    if (!tokens(quote, parse).has(expected)) return gap("value_not_in_evidence", "Value absent from its passage.");
+    const supported = parse === parseMoney
+      ? findBounded(source, quote, false, offset => containsTypedValue(quote, parse, expected,
+        (start, end) => hasPlainMoneyContext(source, offset + start, offset + end)))
+      : containsTypedValue(quote, parse, expected);
+    if (!supported) return gap("value_not_in_evidence", "Value absent from its passage.");
     return { value: expected, quote, gapCode: null, gapReason: null };
   }
   const value = findBounded(quote, normalize(field.value), true);

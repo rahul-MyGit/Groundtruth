@@ -144,6 +144,15 @@ test("money matching is exact to every decimal and uses no floating point", () =
 test("sign and currency are part of a money match", () => {
   const cases = [
     { value: "$50.00", quote: "-$50.00", text: "Credit: -$50.00" },
+    { value: "$50.00", quote: "$50.00", text: "Credit: - $50.00" },
+    { value: "$50.00", quote: "Credit: - $50.00", text: "Credit: - $50.00" },
+    { value: "$50.00", quote: "C$50.00", text: "Fee: C$50.00" },
+    { value: "5230.29", quote: "5,230.29", text: "Total: EUR 5,230.29" },
+    { value: "5230.29", quote: "EUR 5,230.29", text: "Total: EUR 5,230.29" },
+    { value: "5230.29", quote: "5,230.29 €", text: "Total: 5,230.29 €" },
+    { value: "50.00", quote: "50.00 CR", text: "Balance: 50.00 CR" },
+    { value: "50.00", quote: "50.00-", text: "Balance: 50.00-" },
+    { value: "$50.00", quote: "Fee: + $50.00", text: "Fee: + $50.00" },
     { value: "$50.00", quote: "($50.00)", text: "Credit: ($50.00)" },
     { value: "5,230.29", quote: "€5,230.29", text: "Total: €5,230.29" },
   ];
@@ -156,6 +165,9 @@ test("sign and currency are part of a money match", () => {
     value: "$50.00", quote: "Fee: $50.00", reason: null,
   });
   assert.equal(supported.value, "5000");
+  assert.equal(ground("Fee: 50.00", "money", { value: "50.00", quote: "Fee: 50.00", reason: null }).value, "5000");
+  assert.equal(ground("Credit: - $50.00. Fee: $50.00.", "money", { value: "50.00", quote: "$50.00", reason: null }).value,
+    "5000");
   const currency = ground("Total: €5,230.29", "money", {
     value: "€5,230.29", quote: "Total: €5,230.29", reason: null,
   });
@@ -170,4 +182,5 @@ test("cents format as decimal dollars and round-trip through the parser", () => 
   assert.equal(parseMoney(formatMoney("198500")), "198500");
   assert.equal(parseMoney("6126.45"), "612645");
   assert.equal(formatMoney("612645"), "6126.45");
+  for (const legacy of ["", "$50.00", "invalid", "-9999"]) assert.equal(formatMoney(legacy), legacy);
 });

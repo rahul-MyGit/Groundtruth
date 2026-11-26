@@ -9,6 +9,7 @@
     "build": "turbo run build",
     "dev": "turbo run dev",
     "test": "turbo run test",
+    "test:compose": "node --test tests/compose/recovery.test.mjs",
     "typecheck": "turbo run typecheck",
     "lint": "turbo run lint",
     "seed": "pnpm --filter @lomi/contracts build && pnpm --filter @lomi/db seed",

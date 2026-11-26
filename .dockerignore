@@ -7,4 +7,4 @@
 **/*.tsbuildinfo
 **/.env
 **/.env.*
-!.env.example
+tests/compose

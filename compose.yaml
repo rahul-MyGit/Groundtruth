@@ -1,3 +1,5 @@
+name: lomi-assignment
+
 services:
   postgres:
     image: postgres:17-alpine
@@ -5,12 +7,10 @@ services:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
       POSTGRES_DB: lomi
-    ports:
-      - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "lomi"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d \"$$POSTGRES_DB\""]
       interval: 2s
       timeout: 2s
       retries: 15
@@ -18,8 +18,6 @@ services:
   redis:
     image: redis:7-alpine
     command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
-    ports:
-      - "127.0.0.1:6379:6379"
     volumes:
       - redisdata:/data
     healthcheck:
@@ -27,6 +25,55 @@ services:
       interval: 2s
       timeout: 2s
       retries: 15
+
+  init:
+    build: { context: ., target: init }
+    environment:
+      DATABASE_URL: postgres://postgres:postgres@postgres:5432/lomi
+    volumes:
+      - ./fixtures:/app/fixtures:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    build: { context: ., target: api }
+    environment:
+      DATABASE_URL: postgres://postgres:postgres@postgres:5432/lomi
+    ports:
+      - "127.0.0.1:3001:3001"
+    depends_on:
+      init:
+        condition: service_completed_successfully
+
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/documents').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+  worker:
+    build: { context: ., target: worker }
+    environment:
+      DATABASE_URL: postgres://postgres:postgres@postgres:5432/lomi
+      REDIS_URL: redis://redis:6379
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-claude-sonnet-5-5}
+      WORKER_CONCURRENCY: "2"
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    stop_grace_period: 20s
+
+  web:
+    build: { context: ., target: web }
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      api:
+        condition: service_healthy
 
 volumes:
   pgdata:

@@ -7,7 +7,10 @@ import { ApiError, sendApi } from "../lib/api";
 
 function displayValue(type: Field["type"], value: string | null) {
   if (value === null) return "Missing";
-  if (type === "money") return `$${formatMoney(value)}`;
+  if (type === "money") {
+    const amount = formatMoney(value);
+    return amount === value ? value : `$${amount}`;
+  }
   if (type === "percent") return `${value}%`;
   return value;
 }

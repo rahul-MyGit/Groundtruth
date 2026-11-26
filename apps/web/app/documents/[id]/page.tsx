@@ -13,10 +13,10 @@ export default async function DetailPage({ params, searchParams }: {
   const query = versionQuery.safeParse({ version: (await searchParams).version });
   if (!query.success) notFound();
   const { version } = query.data;
-  const origin = process.env.API_URL ?? "http://127.0.0.1:3000";
+  const origin = process.env.API_ORIGIN ?? "http://127.0.0.1:3001";
   const path = documentPath(id, version);
   try {
-    const initial = await readApi(new URL(`/api${path}`, origin), documentDetail);
+    const initial = await readApi(new URL(path, origin), documentDetail);
     return <DocumentDetail key={path} initial={initial} requestedVersion={version} />;
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) notFound();

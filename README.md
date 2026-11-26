@@ -1,134 +1,79 @@
-# Take-Home Assignment — Senior Full Stack Engineer, Lomi Labs
+# Lomi Labs PDF review
 
-Thanks for making it to this stage. This assignment is a miniature of the kind of system you'd build with us: PDF documents go in, an LLM extracts structured values, and a human reviews every value before it's trusted — including when a document comes back revised.
+## Run locally
 
-**Deadline: Saturday 28 November 2026 at 23:59 UTC.**
-
-We'd rather see a smaller thing done well than everything half-done. If you run out of time, cut scope deliberately and say so in your README — knowing what to cut is part of what we're evaluating.
-
-A note before you start: some decisions in this brief are deliberately left open, and some of the options we mention are deliberately tempting. There is no single correct architecture — but every choice you make is part of the evaluation.
-
----
-
-## The problem
-
-Our clients send us documents as PDFs (invoices, leases, reports). We extract key values from them with an LLM, but extraction is never trusted blindly: a reviewer checks each extracted value against the exact passage it came from and approves or corrects it. And documents change — a client sends a revised version, and the work already reviewed must not be thrown away.
-
-Build a small app that does this end to end:
-
-1. **Ingest** a PDF document.
-2. **Extract** values from it with an LLM.
-3. **Review** each value in a web UI — see it beside its source quote, approve it or correct it.
-4. **Re-extract** when a new version of the document arrives — carrying over reviews whose evidence didn't change.
-
-## What we provide
-
-The `fixtures/` folder in this repo:
-
-- `fixtures/documents/` — four sample PDFs: an invoice, a **revised version of the same invoice**, a lease excerpt, and a market report excerpt.
-- `fixtures/documents.json` — the manifest: each document's id, type, title, and versions. Seed only version 1 of each document; the invoice's version 2 exists so you (and we) can exercise re-extraction by uploading it.
-- `fixtures/expected-fields.json` — the fields to extract per document type.
-
-## What you build
-
-### 0. A monorepo
-
-Structure the project as a **single monorepo managed with Turborepo** (on top of pnpm or yarn workspaces), with a task pipeline that actually does something — build, test, and lint wired through `turbo.json`, not a decorative config. How you split it into packages and where you draw the boundaries is entirely up to you, and it's part of what we evaluate. One `docker compose up` at the repo root must still start everything.
-
-### 1. API (Node.js + TypeScript)
-
-- `POST /documents` — upload a PDF (type + file).
-- `POST /documents/:id/versions` — upload a new PDF for an existing document.
-- `GET /documents/:id` — current version, status (`queued`, `extracting`, `extracted`, `failed`), and the extracted values once ready.
-- `POST /values/:id/review` — approve a value as-is, or correct it. Whether a correction replaces the value or lives beside it as an annotation is your call — pick one model and keep the API and UI consistent with it.
-- `GET /documents/:id/progress` — counts of pending / approved / corrected / carried-over values.
-
-Express, Nest, Fastify — your choice. **Postgres is the system of record** for documents, values, and reviews. **Extraction work runs through a Redis-backed job queue** (BullMQ or similar). Draw the Redis/Postgres line carefully: Redis coordinates work; anything that must survive — extracted values, reviews, job outcomes a user can see — lives in Postgres. Where exactly you put that line, and how the two stay consistent when one of them fails, is part of what we evaluate.
-
-### 2. Extraction: PDF → LLM
-
-The extraction itself is **LLM-based — this is not optional**. Parse the PDF's text (any library you like), send it to an LLM (Anthropic, OpenAI, or any provider with structured output — your choice), and ask for the document type's expected fields.
-
-How extraction runs is yours to design, but these behaviors are required and we test them:
-
-- **Uploading must feel instant.** `POST /documents` responds right away; extraction takes as long as the LLM takes, and the UI shows the document's status while it's underway. An upload must never wait for the LLM.
-- **A restart must not lose work.** If we `docker compose restart` (or kill a container) mid-extraction, the system comes back and the document either completes or is visibly retryable — never stuck in `extracting` forever, never silently lost.
-- **Extracting the same document version twice must not duplicate values** — however the second run happens (a retry, a crash recovery, an impatient user).
-- **A failure is a state, not an exception.** An LLM or parsing error leaves the document visibly `failed` and retryable.
-- **A Redis flush is not a disaster.** If we run `FLUSHALL` on Redis and restart the stack, no extracted value, review, or visible job outcome is lost, and any document that was mid-extraction ends up completed or visibly retryable — never stuck. We will do this.
-
-And for the extraction's output:
-
-- **Each extracted value must carry its evidence**: the exact passage of the document it came from. You must **validate that the quoted evidence actually appears verbatim in the parsed text of the version being extracted** — a value whose evidence doesn't appear there is stored as a **gap** (`value: null`, with a reason), never kept. This is your hallucination defense, and we test it.
-- A field the LLM can't find is a **gap with a reason**, never a guess.
-- Whether you store each version's parsed text or re-parse on demand is your call — but evidence validation and the review UI for version N must always work against version N's text, including after version N+1 exists.
-- The sample documents are a page each — a full test cycle costs well under a dollar on any mainstream model. Keep the prompt and the raw LLM response stored or logged per extraction so it's debuggable.
-
-### 3. Re-extraction and review carry-over
-
-When a new version of a document is uploaded and extracted:
-
-- A value whose **evidence is unchanged** between versions keeps its review (approval or correction) and is marked **carried over**.
-- A value whose evidence **changed** goes back to **pending**, with the previous version's value and review shown beside it so the reviewer sees what changed.
-- Nothing from the old version is deleted: earlier versions and their reviews remain queryable.
-- A new version can arrive **while the previous one is still extracting**. Decide what happens — reject, queue, supersede — and document it. We will try it.
-
-Deciding what "unchanged" means — and making it hold up when the whole document's text shifts around — is yours to design. Explain your approach in the README. The revised invoice in `fixtures/` changes two fields and leaves the rest alone; after uploading it, a reviewer should have exactly the changed values to re-review.
-
-### 4. Review UI (React — Next.js or Vite, your choice)
-
-- A document list with extraction status, current version, and review progress. Whether the UI polls, streams, or refreshes on demand is your call — pick what this problem actually needs and say why.
-- A document detail view: each extracted value shown **beside its source quote** (highlighting the quote within the document text is a nice touch, not a requirement).
-- Approve / correct actions per value. Corrections need a value and optionally a note.
-- Gaps visible with their reasons, never hidden.
-- After a re-extraction: carried-over values distinguishable from newly pending ones, and changed values showing their previous value and review.
-
-Polish matters less than clarity: a reviewer should understand what needs their attention within five seconds of opening the page.
-
-### 5. Running locally
+Install Docker with Compose. Supply `ANTHROPIC_API_KEY` through your shell environment or local Compose env file. Then start the stack.
 
 ```sh
 docker compose up
 ```
 
-at the repo root must start everything your system needs, run migrations, and seed version 1 of the sample documents from `fixtures/` so we can click around immediately.
-If you are able to deploy, share us the live link.
+Open [the web app](http://localhost:3000). The API is on [port 3001](http://localhost:3001/documents). Postgres and Redis are on the Compose network. The init service waits for Postgres, applies checked-in migrations, and ingests version 1 of the invoice, lease and market report through the same database transaction used for uploads. Each seed creates a queued run for the real worker. Init can resume after a partial seed and preserves existing IDs on later starts.
 
-### 6. Tests
+1. Open the Meridian invoice. Each value appears beside its source quote or the reason it is missing.
+2. Approve each v1 field or save a correction. Try correcting the vendor name and adding a note.
+3. Upload `fixtures/documents/invoice-001.v2.pdf` as a revision. After extraction, due date and total appear first. With all five v1 fields reviewed, two are pending and three reviews carry. With no v1 reviews, all five remain pending and exactly two are marked changed.
+4. Open v1 from the history links to see its original values, quotes and review history. During a new extraction, the last extracted version is available read-only.
 
-Test what's most likely to break.
+A missing key produces an actionable `llm_not_configured` failure. If the provider returns 401, replace the key. In both cases, apply the updated worker environment with `docker compose up -d --force-recreate worker`, then click **Retry**. The worker defaults to `claude-sonnet-5-5`. Set `LLM_MODEL` to select another structured-output model.
 
-### 7. README
+## Architecture
 
-Short, written for an engineer joining the project:
+| Workspace | Responsibility |
+| --- | --- |
+| `apps/api` | Express upload, status, progress and review endpoints |
+| `apps/worker` | BullMQ consumer, Postgres recovery loop, unpdf and Anthropic SDK adapter |
+| `apps/web` | Next.js review UI with a same-origin API proxy |
+| `packages/contracts` | Zod request and response schemas and the fixture field catalogue |
+| `packages/core` | Evidence matching, typed values, carry-over and progress rules |
+| `packages/db` | Drizzle schema, migrations, reads and transactions |
 
-- How to run it and what to click first.
-- How the monorepo is laid out and why.
-- Your schema and why — especially how versions, values, and reviews relate.
-- How extraction is coordinated: what lives in Redis, what lives in Postgres, and how they stay consistent when one fails.
-- The open decisions this brief left you, what you chose, and why.
-- What you cut for time, and what you'd do next.
-- Anything you'd change at 10,000 documents.
+One workspace Dockerfile builds the API, worker, web and init targets from the frozen pnpm lockfile.
 
-## Rules
+Postgres owns seven tables. `documents` holds the stable identity and `document_versions` stores the PDF, digest and comparison baseline. `parsed_text` stores each successful version’s source text. `extraction_runs` holds queue intent, claim count and outcomes. `llm_calls` records the request and final SDK response or error per claim when available. `extracted_values` stores one observation per expected field. `reviews` adds decisions beside that observation and links carried decisions to their source review.
 
-- **AI coding tools are allowed and expected** — we use them daily. You own every line you submit: the interview digs into your design decisions, and "the AI wrote that part" is not an answer we can hire on. You should submit your coding agent session logs along with the code.
-  - _Getting your logs from Claude Code:_ every session is saved as a JSONL file under `~/.claude/projects/<your-project-folder>/` — copy the `.jsonl` files for the sessions you used. Alternatively, run `/export` inside a session to save that conversation as a readable file. Other tools (Cursor, Codex, etc.): export or copy whatever session history the tool provides.
-  - _Where to put them:_ upload the exported log(s) to a **public GitHub Gist** ([gist.github.com](https://gist.github.com)) — one gist, one file per session — and submit the gist link. Don't attach raw `.jsonl` files and don't commit them into the repo.
-- **Any libraries you like.** Prisma, Drizzle, raw SQL; any PDF parser; any LLM SDK. Choose what you'd defend.
+Upload commits the PDF and a pending run before responding. A five-second worker scan sends pending work to BullMQ. A job carries the run ID and claim number. Postgres grants a 30-second lease that the worker renews every 10 seconds while it parses and calls the provider. The worker publishes the text, values, carried reviews and call audit together, or records the failure. Both writes require the current claim and a live lease. An expired lease reads as queued. The worker recovers up to three claims per run, then records an interruption. Retry starts a fresh run and keeps the earlier failure available. A crash can lead to a repeated provider call and charge.
 
-## Submitting
+Redis distributes deliveries across workers. After a flush, Postgres still contains every work order, result and review, and the scan rebuilds deliveries. A duplicate delivery returns without making a provider call when its claim is rejected. Graceful shutdown lets active work finish. Compose gives the worker 20 seconds to drain. Page views poll every two seconds while visible and active, and refresh on focus, manual refresh or a mutation.
 
-Submit everything at **[submit.lomilabs.ai](https://submit.lomilabs.ai)** — that portal is the only submission channel, so don't email it to us.
+## Evidence and revisions
 
-What to include:
+“Verbatim” means an exact, case-sensitive passage in the parsed text of that PDF version after collapsing Unicode whitespace and folding the documented curly-quote and dash variants. A quote may span lines or pages. A whole-token check rejects clipped evidence such as `Total Due: $5,230` inside `Total Due: $5,230.29`. A string candidate can match case-insensitively inside its verified quote and is stored with the source spelling. Dates are ISO, counts and percentages are parsed, and unsigned dollar amounts are stored as integer cents. Money accepts a bare amount or a dollar sign. A missing value, invalid value or unsupported quote yields a gap with a reason.
 
-1. **Code** — your git repo link, public or with access granted to us. If you deployed it, the live link too.
-2. **Coding agent session log** — the gist link from the Rules section above. Make sure the gist is public, not secret.
-3. **Explanation video — bonus, and it counts for a lot.** Not required, but a few minutes of you walking us through the app and talking through the decisions you made — what you chose, what you cut, what you'd do differently — tells us more than the code alone, and it's the best way to show the thinking behind it. Upload it to **[Loom](https://loom.com)**, **[Cap.so](https://cap.so)**, or **Google Drive**, and set sharing so **anyone with the link can view** it (on Drive: _Anyone with the link_ → _Viewer_). Open the link in an incognito window before you submit — a link only you can see is the same as no link.
+A revision is current as soon as it is accepted. Earlier work finishes as read-only history, then the new extraction can claim work. The baseline is the latest earlier success. The same canonical machine value and a surviving original quote anywhere in the new source are required for carry-over. A new quote may have different boundaries. A changed value, changed evidence or gap goes back to pending with the previous value and decision alongside it. Identical current PDF bytes reuse the current version. Restoring earlier bytes creates a new version.
 
-Double-check every link you submit resolves for someone who isn't you.
+Corrections preserve the machine value and its quote or gap. Approving a gap confirms it is missing. Each accepted decision appends a review, and a stale expected revision returns 409. The latest review determines the field’s progress bucket, so a carried decision counts once.
 
-`pnpm migrate` applies the schema. `pnpm seed` is optional and uses `DATABASE_URL` (default `lomi`); it ingests version 1 of each fixture PDF through the normal upload path as queued runs. No extracted data is inserted. `docker compose up` will run migrate then seed in L12.
-Automated tests run via `apps/api/test.sh` and `tests/integration/test.sh`.
-The extraction worker defaults to `claude-sonnet-5-5`. Override with `LLM_MODEL`; `claude-haiku-5-5` is the cheaper fallback.
+## Tests and recovery drills
+
+Use Node 22.13 or newer, pnpm 10.23.0, Docker, the Postgres client tools, and a local Postgres admin connection at `postgres://postgres:postgres@localhost:5432/lomi`. Start a dedicated test server if you have no local Postgres.
+
+```sh
+docker run --rm -d --name lomi-test-postgres -p 127.0.0.1:5432:5432 \
+  -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=lomi postgres:17-alpine
+```
+
+```sh
+pnpm install --frozen-lockfile
+docker pull redis:7-alpine
+unset DATABASE_URL
+pnpm test
+pnpm typecheck
+pnpm lint
+pnpm build
+pnpm test:compose
+```
+
+`pnpm test` migrates disposable `lomi_test_*` databases and uses a fresh Redis container per integration case. Tests upload the supplied PDFs and run the worker with controlled provider responses. They cover evidence, lease expiry, duplicate deliveries, provider failures, Retry, revisions and review conflicts.
+
+`pnpm test:compose` builds a separate Compose project, uses disposable volumes and random loopback ports, and points the real SDK at a local fixture provider. It verifies seed idempotency, graceful shutdown, Redis outage, a killed worker followed by `FLUSHALL` and restart, and a paused worker returning after a replacement has published. It checks stable field and review IDs, version history and the stored request and final error after restart.
+
+## Tradeoffs and handoff
+
+The app stores PDFs and provider audit bodies in Postgres for a simple atomic upload and reproducible evidence. The demo handles text-layer PDFs up to 10 MiB, 25 pages and 80,000 text units. OCR, authentication, hosted deployment, live push, broad currency and date inference, and a separate raw audit UI are outside this local demo.
+
+At 10,000 documents, measure queue age, provider usage, database size and read plans first. Move PDF bytes and older audit bodies to object storage behind their current storage boundary. Page document lists, batch pending work scans, and tune worker concurrency against provider rate limits and the database connection budget.
+
+The default model is configured in Compose. The planning estimate is 1–2k input tokens and about 0.5k output tokens per fixture call, generally one claim per healthy extraction. The deterministic suite covers both invoice review scenarios. The ten-cycle live-model result and provider token measurements are unmeasured.
+
+Submit the accessible repository link and a public Gist with one credential-scrubbed file per coding-agent session. Check access signed out before submitting by 28 November 2026 at 23:59 UTC. [Lomi Labs submission portal](https://submit.lomilabs.ai)

@@ -362,7 +362,7 @@ Use Vitest for the pure cases and supertest, real Postgres/Redis and a controlla
 | # | Test | Passing result |
 |---|---|---|
 | 1 | Normalized quote and value casing | A wrapped lease passage and allowed typography variants match. Changing quote case fails. A title-cased candidate inside the verified all-caps vendor quote stores the source spelling. |
-| 2 | Clipped money | The boundary check rejects the invoice total cropped before its cents. A complete report amount of $1,985 validates as 1985.00. |
+| 2 | Clipped money | The boundary check rejects the invoice total cropped before its cents. A complete report amount of $1,985 validates as 198500 cents. |
 | 3 | Missing or unsupported field | A required key omitted in the SDK response, an invented quote, or an income guess with no supporting amount produces a reasoned gap for that field. |
 | 4 | Unchanged value with a moved passage | Matching value and surviving old quote carry the review and its note, even if the model picks a different fresh quote. |
 | 5 | Changed evidence or value | Loss of the supporting passage or a different canonical value leaves the field pending with the prior decision. |
