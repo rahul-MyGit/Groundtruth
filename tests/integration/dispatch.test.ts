@@ -52,7 +52,12 @@ test("Test 7: a blocked extraction and a Redis outage do not block uploads or st
       assert.equal(failed.error.code, "provider_error");
       assert.equal(failed.calls[0].runId, first.runId);
       assert.equal(failed.calls[0].attempt, 1);
-      assert.deepEqual(JSON.parse(failed.calls[0].responseBody), { error: "Provider unavailable" });
+      assert.equal(failed.calls[0].responseBody, undefined);
+      const audit = await db.$client.query(
+        "select response_body from llm_calls where run_id = $1 and attempt = 1",
+        [first.runId],
+      );
+      assert.deepEqual(JSON.parse(audit.rows[0].response_body), { error: "Provider unavailable" });
     } finally {
       docker("unpause", redis);
     }

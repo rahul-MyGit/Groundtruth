@@ -57,9 +57,14 @@ export async function processRun(data: unknown, provider: Provider | undefined, 
     const values = fields.map(({ field, type }) => ({ fieldKey: field, fieldType: type,
       ...ground(text, type, candidates[field]) }));
     audit.outcome = "success";
-    await publish(input.documentId, claim.versionId, text, values, audit);
+    try {
+      await publish(input.documentId, claim.versionId, text, values, audit);
+    } catch (error) {
+      audit.outcome = "error";
+      code = "publish_error";
+      throw error;
+    }
   } catch (error) {
-    if (audit?.outcome === "success") throw error;
     const message = redact(error instanceof Error && error.message.trim() ? error.message : "Extraction failed.");
     if (audit && !audit.finishedAt) {
       audit.finishedAt = new Date();

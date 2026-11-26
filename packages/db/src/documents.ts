@@ -1,4 +1,4 @@
-import { asc, desc, eq, getTableColumns, sql } from "drizzle-orm";
+import { asc, desc, eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { databaseUrl } from "./config.js";
 import { documents, documentVersions as versions, extractionRuns as runs, extractedValues, llmCalls } from "./schema.js";
@@ -42,7 +42,12 @@ export async function getDocument(id: string) {
     if (!doc) return null;
     const version = doc.currentVersion;
     const fields = await tx.select().from(extractedValues).where(eq(extractedValues.versionId, doc.versionId));
-    const calls = await tx.select(getTableColumns(llmCalls)).from(llmCalls).innerJoin(runs, eq(runs.id, llmCalls.runId))
+    const calls = await tx.select({
+      id: llmCalls.id, runId: llmCalls.runId, attempt: llmCalls.attempt, provider: llmCalls.provider,
+      model: llmCalls.model, promptVersion: llmCalls.promptVersion, httpStatus: llmCalls.httpStatus,
+      providerRequestId: llmCalls.providerRequestId, outcome: llmCalls.outcome,
+      startedAt: llmCalls.startedAt, finishedAt: llmCalls.finishedAt, usage: llmCalls.usage,
+    }).from(llmCalls).innerJoin(runs, eq(runs.id, llmCalls.runId))
       .where(eq(runs.versionId, doc.versionId)).orderBy(runs.runNo, llmCalls.attempt);
     const values = fields.map(f => ({
       id: f.id, field: f.fieldKey, type: f.fieldType, value: f.value, effectiveValue: f.value, quote: f.quote,
