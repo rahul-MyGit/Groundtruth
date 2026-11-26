@@ -94,13 +94,6 @@ importers:
       zod:
         specifier: ^4.6.7
         version: 4.6.7
-    devDependencies:
-      '@types/supertest':
-        specifier: ^6.0.3
-        version: 6.0.3
-      supertest:
-        specifier: ^7.3.2
-        version: 7.3.2
 
   packages/contracts:
     dependencies:
@@ -128,6 +121,21 @@ importers:
       drizzle-kit:
         specifier: ^0.31.0
         version: 0.31.11
+
+  tests/integration:
+    devDependencies:
+      '@lomi/db':
+        specifier: workspace:*
+        version: link:../../packages/db
+      '@types/supertest':
+        specifier: ^6.0.3
+        version: 6.0.3
+      bullmq:
+        specifier: ^6.7.10
+        version: 6.7.10(ioredis@5.11.1)(pg@8.23.1)
+      supertest:
+        specifier: ^7.3.2
+        version: 7.3.2
 
 packages:
 

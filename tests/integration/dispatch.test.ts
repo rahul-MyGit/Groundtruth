@@ -5,7 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { claimRun, db, failRun, listDocuments } from "@lomi/db";
 import { Queue } from "bullmq";
 import request from "supertest";
-import { startWorker } from "../src/reconcile.js";
+import { startWorker } from "../../apps/worker/src/reconcile.js";
 
 test("Test 7: a blocked extraction and a Redis outage do not block uploads or status reads", async t => {
   t.after(() => db.$client.end());
@@ -17,12 +17,18 @@ test("Test 7: a blocked extraction and a Redis outage do not block uploads or st
   const redis = docker("run", "--pull=never", "-d", "-p", "127.0.0.1::6379", "redis:7-alpine");
   try {
     process.env.REDIS_URL = "redis://" + docker("port", redis, "6379/tcp");
-    const { createApp } = await import("../../api/src/app.js");
+    const { createApp } = await import("../../apps/api/src/app.js");
     const api = request(createApp(listDocuments));
     const upload = (type: string, file: string) => api.post("/documents").field("type", type)
       .attach("file", "../../fixtures/documents/" + file).timeout(3000).expect(202);
     const detail = async (id: string) => (await api.get("/documents/" + id).timeout(3000).expect(200)).body;
     const first = (await upload("invoice", "invoice-001.pdf")).body;
+    for (const invalid of ["0", "-1", "bad"]) {
+      process.env.LEASE_SECONDS = invalid;
+      await assert.rejects(claimRun(first.runId, 99), /LEASE_SECONDS/);
+    }
+    process.env.LEASE_SECONDS = "45";
+    process.env.WORKER_CONCURRENCY = "";
     const calls: string[] = [];
     let release!: () => void;
     const held = new Promise<void>(resolve => { release = resolve; });
@@ -40,7 +46,9 @@ test("Test 7: a blocked extraction and a Redis outage do not block uploads or st
       assert.deepEqual(job.data, { runId: first.runId, attempt: 1 });
       assert.equal(job.opts.attempts, 1);
       assert.equal(await claimRun(first.runId, 1), undefined);
-      await failRun(first.runId, 2, "Stale attempt");
+      const ttl = await db.$client.query("select lease_until > now() + interval '30 seconds' as extended from extraction_runs where id = $1", [first.runId]);
+      assert.equal(ttl.rows[0].extended, true);
+      assert.equal(await failRun(first.runId, 2, "provider_error", "Stale attempt"), false);
       docker("pause", redis);
       let second: { documentId: string; versionId: string };
       try {

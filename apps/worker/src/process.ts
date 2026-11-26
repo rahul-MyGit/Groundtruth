@@ -12,6 +12,6 @@ export async function processRun(data: unknown, provider: Provider) {
     await provider(claim.versionId);
   } catch (error) {
     const message = error instanceof Error && error.message.trim() ? error.message : "Extraction provider failed.";
-    await failRun(runId, attempt, message);
+    await failRun(runId, attempt, "provider_error", message);
   }
 }
