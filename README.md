@@ -1,81 +1,149 @@
-# Lomi Labs PDF review
+# Lomi Labs — PDF field review
 
-## Run locally
+Upload PDFs → async LLM extraction → human review with **exact source quotes**. Revisions keep prior review work when values and evidence still match.
 
-Install Docker with Compose. Supply `ANTHROPIC_API_KEY` through your shell environment or local Compose env file. Then start the stack.
+**Stack:** pnpm + Turborepo · Next.js · Express · BullMQ worker · Postgres · Redis · Docker Compose.
+
+---
+
+## Run it
+
+**Needs:** Docker Compose.
+
+For LLM extraction, provide `ANTHROPIC_API_KEY` — either export it in your shell **or** copy the example env file (Compose reads `.env` in this directory automatically):
 
 ```sh
-docker compose up
+cp .env.example .env
+# edit .env — at minimum set ANTHROPIC_API_KEY
+docker compose up -d
 ```
 
-Open [the web app](http://localhost:3000). The API is on [port 3001](http://localhost:3001/documents). Postgres and Redis are on the Compose network. The init service waits for Postgres and applies the checked-in migrations. It then uses the same ingest routine as uploads to add version 1 of the invoice, lease and market report. Each document gets its own transaction and a queued job for the worker. Init can resume after a partial seed and preserves existing IDs on later starts.
+Without a key, the stack still starts and the UI works; extractions fail with `llm_not_configured` until the key is set and the worker is recreated.
 
-1. Open the Meridian invoice. Each value appears beside its source quote or the reason it is missing.
-2. Approve each v1 field or save a correction. Try correcting the vendor name and adding a note.
-3. Upload `fixtures/documents/invoice-001.v2.pdf` as a revision. After extraction, due date and total appear first. With all five v1 fields reviewed, two are pending and three reviews carry. With no v1 reviews, all five remain pending and exactly two are marked changed.
-4. Open v1 from the history links to see its original values, quotes and review history. During a new extraction, the last extracted version is available read-only.
-
-A missing key produces an actionable `llm_not_configured` failure. If the provider returns 401, replace the key. In both cases, apply the updated worker environment with `docker compose up -d --force-recreate worker`, then click **Retry**. The worker defaults to `claude-sonnet-5-5`. Set `LLM_MODEL` to select another structured-output model.
-
-## Architecture
-
-| Workspace | Responsibility |
+| Service | URL |
 | --- | --- |
-| `apps/api` | Express upload, status, progress and review endpoints |
-| `apps/worker` | BullMQ consumer, Postgres recovery loop, unpdf and Anthropic SDK adapter |
-| `apps/web` | Next.js review UI with a same-origin API proxy |
-| `packages/contracts` | Zod request and response schemas and the fixture field catalogue |
-| `packages/core` | Evidence matching, typed values, carry-over and progress rules |
-| `packages/db` | Drizzle schema, migrations, reads and transactions |
+| Web | http://localhost:3000 |
+| API | http://localhost:3001/documents |
 
-One workspace Dockerfile builds the API, worker, web and init targets from the frozen pnpm lockfile.
+`init` migrates Postgres and seeds three fixture documents (invoice, lease, market report). Same ingest path as real uploads.
 
-Postgres stores the document in `documents` and each PDF version in `document_versions`. The worker saves the extracted text in `parsed_text`, the results or gaps in `extracted_values`, and the provider request and final response in `llm_calls` when available. `extraction_runs` tracks work and failures. `reviews` keeps each decision and links copied decisions back to the original review.
+---
 
-The API saves the PDF and queues its extraction in Postgres before replying. Every five seconds the worker checks Postgres for work to send through Redis. A worker gets 30 seconds to work on a job and renews that timer every 10 seconds. If the time runs out, the job shows as queued again and another worker can take it. Only the worker that still owns the job can save its result or failure. After three interrupted attempts, the job shows a failure. **Retry** starts a new job and keeps the earlier failure in history.
+## Quick demo (≈2 min)
 
-If Redis is flushed, the worker rebuilds the queue from Postgres. Delivering the same job twice still produces one result. A crash can repeat a provider call and its cost. Compose gives the worker 20 seconds to finish active work during shutdown. Visible pages refresh every two seconds while an extraction is queued or running.
+1. Open the Meridian invoice — each field shows a quote or a gap reason.
+2. Approve or correct a field (e.g. vendor name + note).
+3. Upload `fixtures/documents/invoice-001.v2.pdf` as a revision — carry-over vs full re-review depends on v1 review state (see below).
+4. Switch to **v1** in history — older version stays readable while v2 extracts.
 
-## Evidence and revisions
+**LLM errors:** Missing key → `llm_not_configured`. After fixing the key: `docker compose up -d --force-recreate worker`, then **Retry**. Default model: `claude-sonnet-5-5` (`LLM_MODEL`).
 
-A verbatim quote matches the same PDF version exactly, including case, after the app collapses whitespace and standardizes curly quotes and dashes. A quote can span lines or pages. The app checks the whole value, so `Total Due: $5,230` cannot support an amount printed as `Total Due: $5,230.29`. Text values use the spelling in the PDF. Dates use ISO format, and the app checks counts and percentages as numbers.
+---
 
-Amounts can be in any currency: a symbol ($, €, £, ¥, ₹) or a 3-letter ISO code (USD, EUR, JPY, CHF, ...) right before or after the number sets the currency, and an amount with neither is USD. Numbers use optional thousands separators and 0, 1 or 2 decimal places. Currency words ("50.00 pounds"), signs and other letters next to the amount are rejected. The app stores amounts as integer cents (x100) in `value` and the ISO code in its own `currency` column ("JPY 5,230.29" → value "523029", currency "JPY"). Non-money fields have a null currency. The API returns `currency` and `effectiveCurrency` on each value, and `currency` on each review next to `correctedValue`. Anything outside these formats becomes a gap with a reason.
+## Flow
 
-A new upload becomes the current version immediately. The older job finishes and stays available in read-only history. The new job compares its results with the most recent earlier version that finished successfully. A review carries forward if the extracted value is the same and the previous quote still appears in the new PDF. Otherwise the reviewer sees the old value and decision next to the new one. Uploading the current PDF again reuses that version. Uploading an older PDF creates a new version.
+**Rule of thumb:** Postgres holds truth (documents, runs, fields, reviews). Redis only moves work to the worker. The browser never talks to Redis or the worker directly.
 
-Corrections are stored alongside the original extraction. Approving a gap confirms that the value is missing. Every decision is kept in history, and the latest one counts toward progress. If someone else has already reviewed the field since you opened it, the API returns 409 and the page shows the updated decision.
+### 1. Upload (synchronous — API)
 
-## Tests and recovery drills
+1. **Web** sends the PDF to **API** (`POST /documents` or revision on an existing id).
+2. **API** runs one **Postgres transaction**: save PDF bytes, create or bump `document_versions`, insert `extraction_runs` with status `pending`.
+3. **API** responds **202** with document id, version, and run id — extraction has not run yet.
+4. **Web** polls **API** every ~2s until the run is `complete`, `failed`, or still `pending`/`running`.
 
-Use Node 22.13 or newer, pnpm 10.23.0, Docker, the Postgres client tools, and a local Postgres admin connection at `postgres://postgres:postgres@localhost:5432/lomi`. Start a dedicated test server if you have no local Postgres.
+### 2. Extraction (asynchronous — worker)
 
-```sh
-docker run --rm -d --name lomi-test-postgres -p 127.0.0.1:5432:5432 \
-  -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=lomi postgres:17-alpine
-```
+1. **Worker** loop (every **5s**): read pending runs from **Postgres** → push a BullMQ job to **Redis** (job id includes run + attempt).
+2. **Worker** picks up the job → **`claimRun`** in Postgres (row lease, ~30s, renewed every ~10s). If another worker already owns it, this delivery no-ops.
+3. Load PDF from Postgres → **unpdf** text → **Anthropic** structured JSON for the document type’s field catalogue.
+4. **Core** validates each value: quote must appear verbatim in the text (or mark a **gap**).
+5. **`publish`** in one transaction: store parsed text, extracted values, optional LLM audit row, mark run **complete**. On failure, mark run **failed** (with code); history kept.
+6. If **Redis is empty**, step 1 still works — pending runs are rediscovered from Postgres.
+
+### 3. Review (synchronous — API)
+
+1. **Web** loads snapshot from **API** (fields, quotes, review state, progress).
+2. Reviewer **approves**, **rejects**, or **corrects** a field → **API** writes `reviews` in Postgres.
+3. If the field was updated since the page loaded → **409**; UI refreshes.
+
+### 4. Revision PDF (new version)
+
+1. Same as upload, but tied to an existing document → new `document_versions` row + new `pending` run.
+2. After publish, **carry-over** copies prior reviews when the extracted value is unchanged **and** the old quote still exists in the new PDF text; otherwise the field is pending again (changed fields flagged when comparing to the last successful version).
+
+### Request path (who calls whom)
+
+| Step | Path |
+| --- | --- |
+| Browser UI | `Web` → same-origin `/api/*` → **Express** (Next rewrite) |
+| Upload / review | **API** ↔ **Postgres** only |
+| Dispatch | **Worker** reads **Postgres** → enqueues **Redis** |
+| Extract | **Worker** ↔ **Postgres** (claim, PDF, publish) + **Anthropic** |
+| Status in UI | **Web** → **API** → **Postgres** (not Redis) |
+
+---
+
+## Decisions worth highlighting
+
+| Topic | Choice |
+| --- | --- |
+| **Upload path** | Single transaction: store PDF, bump version, insert `pending` run — API returns **202** before extraction finishes |
+| **Dispatch** | Worker polls Postgres every **5s** (`pendingAttempts`) and enqueues — survives Redis flush without losing work |
+| **Concurrency** | **Row lease** on `extraction_runs` (claim / renew / heartbeat) — not “one worker owns the queue” |
+| **Idempotency** | Duplicate BullMQ deliveries cannot double-publish; failed runs keep history; **Retry** starts a new run |
+| **Revisions** | New PDF = new version; carry-over when value unchanged **and** prior quote still appears verbatim in new text |
+| **Evidence** | Normalized whitespace/quotes; money as integer cents + ISO currency; strict date/number rules — else **gap** with reason |
+| **Review conflicts** | Optimistic: **409** if someone else reviewed the field since load |
+
+---
+
+## Monorepo layout
+
+| Path | Responsibility |
+| --- | --- |
+| `apps/api` | HTTP: upload, documents, progress, review, retry |
+| `apps/worker` | Reconcile, BullMQ consumer, unpdf + Anthropic adapter |
+| `apps/web` | App Router UI; `next.config` rewrites `/api` → API |
+| `packages/contracts` | Zod API shapes + field catalogue |
+| `packages/core` | Pure rules: evidence, money, carry-over, progress |
+| `packages/db` | Drizzle schema, migrations, ingest, runs, publish |
+
+One root `Dockerfile` — targets: `init`, `api`, `worker`, `web`.
+
+---
+
+## Tests
 
 ```sh
 pnpm install --frozen-lockfile
-docker pull redis:7-alpine
-unset DATABASE_URL
-pnpm test
-pnpm typecheck
-pnpm lint
-pnpm build
-pnpm test:compose
+pnpm test          # unit + integration (Postgres + ephemeral Redis)
+pnpm test:compose  # recovery drills in Docker Compose
+pnpm typecheck && pnpm lint && pnpm build
 ```
 
-`pnpm test` migrates disposable `lomi_test_*` databases and uses a fresh Redis container per integration case. Tests upload the supplied PDFs and run the worker with controlled provider responses. They cover evidence, worker timeouts, duplicate deliveries, provider failures, Retry, revisions and review conflicts.
+Integration covers evidence edge cases, lease timeout, duplicate queue delivery, provider failure, retry, revisions, review conflicts.
 
-`pnpm test:compose` builds a separate Compose project, uses disposable volumes and random loopback ports, and points the real SDK at a local fixture provider. It verifies seed idempotency, graceful shutdown, Redis outage, a killed worker followed by `FLUSHALL` and restart, and a paused worker returning after a replacement has published. It checks stable field and review IDs, version history and the stored request and final error after restart.
+Compose drills cover seed idempotency, graceful shutdown, Redis outage, worker kill + `FLUSHALL`, and pending work recovery.
 
-## Tradeoffs and handoff
+---
 
-The app stores PDFs and provider audit bodies in Postgres for a simple atomic upload and reproducible evidence. The demo handles text-layer PDFs up to 10 MiB, 25 pages and 80,000 characters of extracted text as measured by JavaScript’s string length. OCR, authentication, hosted deployment, live push, broad currency and date inference, and a separate raw audit UI are outside this local demo.
+## Scope (this build)
 
-At 10,000 documents, measure queue age, provider usage, database size and read plans first. Move PDF bytes and older audit bodies to object storage behind their current storage boundary. Page document lists, batch pending work scans, and tune worker concurrency against provider rate limits and the database connection budget.
+**In:** Text-layer PDFs (≤10 MiB, 25 pages), async extraction, grounded values/gaps, version history, review carry-over, failure recovery.
 
-The default model is configured in Compose. The planning estimate is 1–2k input tokens and about 0.5k output tokens per fixture call, usually one attempt per extraction. The deterministic suite covers both invoice review scenarios. The ten-cycle live-model result and provider token measurements are unmeasured.
+**Out:** OCR, auth, hosted deploy, live push (SSE/WebSockets), rich PDF viewer, broad locale inference.
 
-Submit the accessible repository link and a public Gist with one credential-scrubbed file per coding-agent session. Check access signed out before submitting by 28 November 2026 at 23:59 UTC. [Lomi Labs submission portal](https://submit.lomilabs.ai)
+**Scale note:** PDFs and LLM audit bodies live in Postgres for a simple atomic upload; at higher volume, move blobs/audit to object storage and tune reconcile batching + worker concurrency against DB and provider limits.
+
+---
+
+## Local dev (without Compose apps)
+
+```sh
+pnpm install --frozen-lockfile
+pnpm migrate    # DATABASE_URL required
+pnpm seed
+pnpm dev
+```
+
+Requires Postgres (and Redis for the worker) reachable via env vars — see `.env.example`.
