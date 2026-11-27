@@ -8,3 +8,23 @@ next-env.d.ts
 .env
 .env.*
 !.env.example
+
+# Agent / IDE session logs (submit via Gist, not the repo)
+*.jsonl
+.cursor/
+
+.DS_Store
+Thumbs.db
+
+# Not for GitHub (local / assignment brief / sample binaries)
+jd.md
+plan.md
+fixtures/documents/*.pdf
+
+# Local images / diagrams (e.g. Excalidraw exports)
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.webp
+*.excalidraw
