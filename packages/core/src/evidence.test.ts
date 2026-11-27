@@ -391,11 +391,11 @@ Total Due: \u201c$5,230.29\u201d`;
 });
 
 test("written numbers and impossible dates stay gaps", () => {
-  const quote = "twenty-four (24) months";
+  const quote = "twenty-four months";
   assert.equal(parseValue("number", "twenty-four (24)"), undefined);
   assert.equal(parseValue("date", "2025-02-30"), undefined);
   assert.deepEqual(
-    validateEvidence(quote, "number", { value: "twenty-four (24)", quote, reason: null }),
+    validateEvidence(quote, "number", { value: "twenty-four", quote, reason: null }),
     {
       value: null,
       currency: null,
@@ -404,6 +404,40 @@ test("written numbers and impossible dates stay gaps", () => {
       gapReason: "Typed value could not be parsed.",
     },
   );
+});
+
+test("a value wrapped in its printed wording keeps the one typed value inside it", () => {
+  const quote = "twenty-four (24) months";
+  const wrapped = validateEvidence(lease, "number", {
+    value: "twenty-four (24)",
+    quote,
+    reason: null,
+  });
+  assert.equal(wrapped.gapCode, null);
+  assert.equal(wrapped.value, "24");
+  assert.equal(wrapped.quote, quote);
+
+  const percent = validateEvidence("Vacancy declined to 4.2 percent.", "percent", {
+    value: "4.2 percent",
+    quote: "declined to 4.2 percent",
+    reason: null,
+  });
+  assert.equal(percent.value, "4.2");
+
+  // Two different figures are ambiguous, and a figure the quote does not print is unsupported.
+  const range = "a term of 12 to 24 months";
+  const ambiguous = validateEvidence(range, "number", {
+    value: "12 to 24",
+    quote: range,
+    reason: null,
+  });
+  assert.equal(ambiguous.gapCode, "invalid_value");
+  const unsupported = validateEvidence(lease, "number", {
+    value: "thirty-six (36)",
+    quote,
+    reason: null,
+  });
+  assert.equal(unsupported.gapCode, "value_not_in_evidence");
 });
 
 test("a quote in the document cannot support a different value", () => {

@@ -1,6 +1,6 @@
 import { quoteSupportsMoney, readMoney } from "./money.js";
 import { findBounded, normalize } from "./text.js";
-import { containsTypedValue, parseValue, typedParsers } from "./typed-values.js";
+import { containsTypedValue, parseValue, soleTypedValue, typedParsers } from "./typed-values.js";
 
 // The hallucination defense: a model's value is kept only when its quote appears verbatim in the
 // version's text and the quote itself contains that value. Anything else becomes a gap.
@@ -41,7 +41,10 @@ export function validateEvidence(text: string, type: string, candidate?: Candida
 
   const parse = typedParsers[type];
   if (parse) {
-    const expected = parseValue(type, candidate.value);
+    // The model may wrap the value in its printed wording ("twenty-four (24)"); keep the value
+    // only when exactly one typed value is printed in it.
+    const expected =
+      parseValue(type, candidate.value) ?? soleTypedValue(normalize(candidate.value), parse);
     if (!expected) return invalidValue();
     if (!containsTypedValue(quote, parse, expected)) return valueNotInEvidence();
     return found(expected, null, quote);

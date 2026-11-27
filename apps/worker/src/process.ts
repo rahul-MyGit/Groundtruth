@@ -1,5 +1,5 @@
 import { DocumentTooLarge, parsePdf, parserBuild } from "./parse.js";
-import { buildRequest, decode, type Provider } from "./extract.js";
+import { buildRequest, decode, promptVersion, type Provider } from "./extract.js";
 import { catalogue } from "@lomi/contracts";
 import { validateEvidence } from "@lomi/core";
 import {
@@ -125,12 +125,12 @@ function startAudit(
     attempt,
     provider: "anthropic",
     model: request.model,
-    promptVersion: "1",
+    promptVersion,
     requestBody: redact(JSON.stringify(request)),
     startedAt: new Date(),
     outcome: "error",
   };
-  const { model, promptVersion, requestBody } = audit;
+  const { model, requestBody } = audit;
   console.log(JSON.stringify({ runId, attempt, model, promptVersion, requestBody }));
   return audit;
 }

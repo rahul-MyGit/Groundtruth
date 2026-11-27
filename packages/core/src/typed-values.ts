@@ -31,15 +31,28 @@ export function parseValue(type: string, text: string) {
 
 // True when some token-bounded span of `quote` parses to `expected`.
 export function containsTypedValue(quote: string, parse: Parser, expected: string) {
-  for (let start = 0; start < quote.length; start++) {
-    if (continuesToken(quote, start - 1, start)) continue;
-    const lastEnd = Math.min(quote.length, start + longestTypedValue);
+  for (const value of typedValuesIn(quote, parse)) if (value === expected) return true;
+  return false;
+}
+
+// The one typed value printed inside `text`, such as "24" in "twenty-four (24)". Undefined when
+// there is none or more than one, so a range or a second figure is never picked by guesswork.
+export function soleTypedValue(text: string, parse: Parser) {
+  const values = new Set(typedValuesIn(text, parse));
+  return values.size === 1 ? [...values][0] : undefined;
+}
+
+// Every value that a token-bounded span of `text` parses to.
+function* typedValuesIn(text: string, parse: Parser) {
+  for (let start = 0; start < text.length; start++) {
+    if (continuesToken(text, start - 1, start)) continue;
+    const lastEnd = Math.min(text.length, start + longestTypedValue);
     for (let end = start + 1; end <= lastEnd; end++) {
-      if (continuesToken(quote, end, end - 1)) continue;
-      if (parse(quote.slice(start, end)) === expected) return true;
+      if (continuesToken(text, end, end - 1)) continue;
+      const value = parse(text.slice(start, end));
+      if (value !== undefined) yield value;
     }
   }
-  return false;
 }
 
 const monthNumbers: Record<string, number> = {

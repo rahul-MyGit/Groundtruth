@@ -132,7 +132,7 @@ test("isolated Compose startup and recovery drills", { timeout: 900_000 }, async
   });
   assert.equal(invoicePage.status, 200);
   const invoiceHtml = await invoicePage.text();
-  assert.match(invoiceHtml, /\$5230\.29/);
+  assert.match(invoiceHtml, /\$5,230\.29/);
   assert.match(invoiceHtml, /Total Due: \$5,230\.29/);
   const vendor = first.values.find(field => field.field === "vendor_name");
   await request(origin, `/api/values/${vendor.id}/review`, {

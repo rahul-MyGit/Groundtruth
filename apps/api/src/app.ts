@@ -19,11 +19,12 @@ export function createApp(listDocuments: () => Promise<DocumentList["items"]>): 
   app.use("/documents", documentsRouter);
   app.use("/values", reviewsRouter);
 
-  const handleError: ErrorRequestHandler = (_error, _req, res, _next) => {
-    if (_error instanceof SyntaxError && "status" in _error && _error.status === 400) {
+  const handleError: ErrorRequestHandler = (error, _req, res, _next) => {
+    if (error instanceof SyntaxError && "status" in error && error.status === 400) {
       res.status(400).json({ error: { code: "invalid_json", message: "Invalid JSON request." } });
       return;
     }
+    console.error(error);
     res
       .status(500)
       .json({ error: { code: "internal_error", message: "Document request failed." } });
