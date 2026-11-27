@@ -19,8 +19,7 @@ Thumbs.db
 # Not for GitHub (local / assignment brief / sample binaries)
 jd.md
 plan.md
-fixtures/documents/*.pdf
-
+docs
 # Local images / diagrams (e.g. Excalidraw exports)
 *.png
 *.jpg
