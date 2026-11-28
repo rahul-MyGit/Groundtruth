@@ -6,6 +6,19 @@ Upload PDFs → async LLM extraction → human review with **exact source quotes
 
 ---
 
+## Hosted demo
+
+[Open GroundTruth](https://64-227-175-196.sslip.io)
+
+| Demo login | Value |
+| --- | --- |
+| Username | `reviewer` |
+| Password | `Tx0VO5G_Si_-sscCfGek_9PO` |
+
+Open the [Meridian invoice](https://64-227-175-196.sslip.io/documents/doc-invoice-001) to see three carried-over reviews and two fields awaiting re-review. Select **v1** to see the original evidence and review history.
+
+---
+
 ## Run it
 
 **Needs:** Docker Compose.
@@ -163,7 +176,7 @@ What is covered, chosen by what is most likely to break:
 
 **In:** text-layer PDFs (≤ 10 MiB, 25 pages, 80,000 characters), async extraction, grounded values and gaps, version history, review carry-over, failure recovery.
 
-**Cut for time:** OCR, authentication and reviewer identity, hosted deployment, highlighting the quote inside the page text, automatic backoff-and-retry for transient provider errors (a failed run waits for **Retry**), list pagination.
+**Cut for time:** OCR, per-reviewer accounts, highlighting the quote inside the page text, automatic backoff-and-retry for transient provider errors (a failed run waits for **Retry**), list pagination.
 
 **What I'd do next:**
 
